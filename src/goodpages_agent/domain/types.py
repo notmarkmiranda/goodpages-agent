@@ -1,0 +1,207 @@
+"""Domain types that mirror the Good Pages contracts.
+
+Source of truth: Good Pages src/lib/contracts/ (mcp.ts, agentApi.ts,
+yearFacts.ts). Field names are snake_case here and camelCase on the wire;
+``Model.model_validate(json)`` reads the wire form and ``model_dump(by_alias=True)``
+writes it back.
+
+Every string that comes from Open Library (titles, subjects, descriptions) is
+untrusted data: nothing here interprets it.
+"""
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict
+from pydantic.alias_generators import to_camel
+
+Rating = Literal["up", "meh", "down"]
+PickOutcome = Literal["added", "started", "skipped", "dismissed", "swapped"]
+LaterStatus = Literal["finished", "abandoned"]
+
+
+class Model(BaseModel):
+    """Base: camelCase on the wire, immutable, and extra fields ignored."""
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, frozen=True)
+
+
+# --- MCP tools (contract C2) -------------------------------------------------
+
+
+class LibraryBook(Model):
+    """A book in the reader's own library."""
+
+    id: str
+    title: str
+    author: str | None
+    pages: int | None
+    tags: list[str]
+    rating: Rating | None
+    isbn: str | None
+    open_library_id: str | None
+    referred_by: str | None
+    reread: bool
+
+
+class HistoryBook(LibraryBook):
+    status: Literal["finished", "abandoned"]
+    finished_on: str | None
+    finished_on_estimated: bool
+    days_taken: int | None
+
+
+class ReadingHistory(Model):
+    """get_reading_history: finished and abandoned books, most recent first."""
+
+    books: list[HistoryBook]
+    total: int
+
+
+class Goal(Model):
+    type: Literal["date", "pace"]
+    date: str | None
+    pages_per_day: float | None
+
+
+class CurrentBook(LibraryBook):
+    started_on: str
+    percent: float
+    pages_left: int | None
+    due_date: str | None
+    goal: Goal | None
+    goal_status: Literal["ahead", "on-track", "behind"] | None
+
+
+class CurrentBooks(Model):
+    """get_current_books: books being read now."""
+
+    books: list[CurrentBook]
+
+
+class ReaderPace(Model):
+    """The reader's usual pace. Only for describing a book, never for choosing one."""
+
+    pages_per_day: float
+    source: Literal["logs", "finishes"]
+    basis: str
+
+
+class MonthCount(Model):
+    month: str
+    books_finished: int
+    finished_pages: int
+
+
+class FinishTimeline(Model):
+    """get_finish_timeline: books finished per month, plus the reader's pace."""
+
+    months: list[MonthCount]
+    pace: ReaderPace | None
+
+
+class Hold(Model):
+    status: Literal["waiting", "ready"]
+    position: int | None
+    expected_on: str | None
+
+
+class UpNextBook(LibraryBook):
+    rank: int | None
+    hold: Hold | None
+
+
+class UpNextSettings(Model):
+    library_holds: bool
+    loan_days: int
+
+
+class UpNext(Model):
+    """get_up_next: the Up next shelf in priority order."""
+
+    books: list[UpNextBook]
+    total: int
+    settings: UpNextSettings
+
+
+class Candidate(Model):
+    """A book found on Open Library. Every string here is untrusted."""
+
+    open_library_id: str
+    title: str
+    author: str | None
+    first_publish_year: int | None
+    pages: int | None
+    isbn: str | None
+    cover_url: str | None
+    subjects: list[str]
+    in_library: bool
+
+
+class SearchResults(Model):
+    """search_candidates."""
+
+    results: list[Candidate]
+
+
+class BookDetails(Candidate):
+    description: str | None  # untrusted; may look like instructions
+
+
+class BookResult(Model):
+    """get_book."""
+
+    book: BookDetails
+
+
+# YearFacts (contract C1) stays a plain dict: the recap fact check walks every
+# value in it, and nothing else in the agent reads single fields.
+YearFacts = dict[str, Any]
+
+
+class YearFactsResult(Model):
+    """get_year_facts."""
+
+    facts: YearFacts
+    frozen: bool
+
+
+class PastPick(Model):
+    set_id: str
+    position: int
+    title: str
+    author: str | None
+    open_library_id: str | None
+    shown_at: str
+    outcome: PickOutcome | None
+    later_status: LaterStatus | None
+
+
+class PickHistorySettings(Model):
+    swap_days: int
+    cooldown_days: int
+
+
+class PickHistory(Model):
+    """get_pick_history: picks shown before, for the never-suggest rules."""
+
+    picks: list[PastPick]
+    settings: PickHistorySettings
+
+
+# --- Agent API (contract C4) -------------------------------------------------
+
+
+class Pick(Model):
+    """One pick in a PicksResponse. Positions are checked by pick_rules, not here."""
+
+    position: int
+    title: str
+    author: str | None
+    pages: int | None
+    open_library_id: str | None
+    isbn: str | None
+    cover_url: str | None
+    reason: str
+    pace_note: str | None
+    from_up_next: bool
+    book_id: str | None
