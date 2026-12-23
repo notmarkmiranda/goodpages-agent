@@ -57,11 +57,25 @@ def test_a_made_up_number_and_a_generic_reason_fail(example) -> None:
     assert problems == [
         "reason has numbers not in any tool result: 4",
         "paceNote has numbers not in any tool result: 3",
-        "reason doesn't mention anything from the reader's history",
+        "reason doesn't name a specific book or author from the reader's history",
     ]
 
 
 def test_history_facts_and_mentions(example) -> None:
     facts = history_facts(ReadingHistory.model_validate(example("mcp-get-reading-history")).books)
-    assert facts == {"Piranesi", "Susanna Clarke", "fantasy"}
-    assert mentioned_facts("More FANTASY like piranesi", facts) == ["Piranesi", "fantasy"]
+    assert facts == {"Piranesi", "Susanna Clarke"}
+    assert mentioned_facts("More FANTASY like piranesi", facts) == ["Piranesi"]
+
+
+def test_a_genre_alone_or_the_picks_own_title_is_not_enough(example) -> None:
+    pick = Pick.model_validate(example("agent-picks-response")["picks"][0]).model_copy(
+        update={"pace_note": None}
+    )
+    facts = {"Piranesi", "Susanna Clarke", pick.title}
+    generic = pick.model_copy(update={"reason": "You enjoyed the fantasy in your 😀 books."})
+    own_title = pick.model_copy(update={"reason": f"{pick.title} is waiting on your shelf."})
+    specific = pick.model_copy(update={"reason": "Like Piranesi, it's a quiet, strange world."})
+    message = "reason doesn't name a specific book or author from the reader's history"
+    assert message in reason_problems(generic, set(), facts)
+    assert message in reason_problems(own_title, set(), facts)
+    assert reason_problems(specific, set(), facts) == []

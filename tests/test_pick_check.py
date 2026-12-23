@@ -119,7 +119,11 @@ def test_never_suggest_rules_block_library_and_skipped_books(data) -> None:
         reason="More Susanna Clarke.",
     )
     result = check_pick_set([piranesi, jsmn, FROM_UP_NEXT], data, BOOKS)
-    assert problems(result, 1) == ["may not be suggested: already in the reader's library"]
+    assert problems(result, 1) == [
+        "may not be suggested: already in the reader's library",
+        # "Like Piranesi." only names the pick itself.
+        "reason doesn't name a specific book or author from the reader's history",
+    ]
     assert problems(result, 2) == ["may not be suggested: skipped before"]
     assert not result.passed
 
@@ -147,7 +151,9 @@ def test_reasons_need_real_numbers_and_a_history_fact(data) -> None:
     generic = OCEAN.model_copy(update={"reason": "A beloved modern classic."})
     result = check_pick_set([invented, generic, FROM_UP_NEXT], data, BOOKS)
     assert problems(result, 1) == ["reason has numbers not in any tool result: 4"]
-    assert problems(result, 2) == ["reason doesn't mention anything from the reader's history"]
+    assert problems(result, 2) == [
+        "reason doesn't name a specific book or author from the reader's history"
+    ]
 
 
 def test_reasons_may_not_use_the_pace_the_model_never_sees(data) -> None:
