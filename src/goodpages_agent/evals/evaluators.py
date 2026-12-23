@@ -154,6 +154,18 @@ def recap_facts_check(
     return _result("recap_facts_check", not problems, problems, "every fact found")
 
 
+def recap_cards_shown(
+    outputs: dict[str, Any], reference_outputs: dict[str, Any], inputs: Any = None
+) -> Result:
+    """Copy only for cards the app shows for these facts (``shownCards``)."""
+    shown = set(reference_outputs["shownCards"])
+    extra = [c for c in outputs.get("cards") or {} if c not in shown]
+    if outputs.get("readerType") and "readerType" not in shown:
+        extra.append("readerType (description)")
+    problems = [f"copy for a card the app skips: {c}" for c in extra]
+    return _result("recap_cards_shown", not problems, problems, "only shown cards")
+
+
 PICK_EVALUATORS = [
     top3_backtest_hit,
     book_exists,
@@ -162,4 +174,4 @@ PICK_EVALUATORS = [
     numbers_match,
     constraints_met,
 ]
-RECAP_EVALUATORS = [recap_facts_check]
+RECAP_EVALUATORS = [recap_facts_check, recap_cards_shown]

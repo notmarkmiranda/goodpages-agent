@@ -20,3 +20,25 @@ def test_token_test_reads_the_structured_message_first() -> None:
         "PASS: ok"
     )
     assert agent_reply({"messages": [{"content": "PASS: old shape"}]}) == "PASS: old shape"
+
+
+def test_recap_request_and_show(example) -> None:
+    from scripts.recap_test import recap_request, show
+
+    assert recap_request(2026) == example("agent-recap-request")
+    printed = "\n".join(show(example("agent-recap-response")))
+    assert "bigNumber [passed]" in printed and "The Sprinter" in printed
+    assert "Trace id: 1d2e3f40" in printed
+    empty = "\n".join(show({"year": 2026, "cards": {}, "readerType": None, "traceId": "t"}))
+    assert "template" in empty
+
+
+def test_recap_eval_dry_run_with_the_fake_model(capsys) -> None:
+    import asyncio
+
+    from scripts.recap_eval import FakeWriter, dry_run, local_examples
+
+    writer = FakeWriter()
+    assert asyncio.run(dry_run(local_examples(), writer)) == 0
+    assert "8 examples, 0 with a failing evaluator" in capsys.readouterr().out
+    assert writer.calls == 2 * 7  # every non-empty year needed the bigNumber retry

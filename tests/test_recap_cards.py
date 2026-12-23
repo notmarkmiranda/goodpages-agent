@@ -64,3 +64,11 @@ def test_top_author_or_a_tag_on_two_books() -> None:
 def test_no_favorite_or_did_not_land_without_the_book() -> None:
     shown = supported_cards(facts(favorite=None, didNotLand=None))
     assert "favorite" not in shown and "didNotLand" not in shown
+
+
+def test_matches_the_cards_the_app_shows_for_every_edge_case() -> None:
+    # The shown lists were checked against Good Pages' own yearCards.
+    from goodpages_agent.evals.recap_cases import synthetic_cases
+
+    for key, case_facts, shown, _ in synthetic_cases():
+        assert supported_cards(case_facts) == shown, key

@@ -123,6 +123,16 @@ def test_recap_facts_check(example) -> None:
     check(ev.recap_facts_check(bad, reference), "recap_facts_check", 1)
 
 
+def test_recap_cards_shown(example) -> None:
+    recap = example("agent-recap-response")
+    every = {"shownCards": example("card-ids")}
+    check(ev.recap_cards_shown(recap, every), "recap_cards_shown", 1)
+    no_reader_type = {"shownCards": ["bigNumber", "busiestMonth"]}
+    result = ev.recap_cards_shown(recap, no_reader_type)
+    check(result, "recap_cards_shown", 0)
+    assert "didNotLand" in result["comment"] and "readerType" in result["comment"]
+
+
 def test_evaluator_lists() -> None:
     assert len(ev.PICK_EVALUATORS) == 6
-    assert ev.RECAP_EVALUATORS == [ev.recap_facts_check]
+    assert ev.RECAP_EVALUATORS == [ev.recap_facts_check, ev.recap_cards_shown]
