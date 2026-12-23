@@ -9,6 +9,9 @@ The AI agent for Good Pages (goodpages.app, repo notmarkmiranda/prettygoodreads)
 
 ## Layout and the boundary rule
 
+mda files live at the repo root: `agent.py` (the entry, `define_deep_agent`), `identity.py` (Supabase sign-in), `instructions.md` (system prompt) and `tools/` (mda tool wiring, framework code allowed). `uv run mda build` checks the project; `uv run mda deploy` deploys it to LangSmith (only when Mark asks: it changes hosted infrastructure). The reader's token reaches tools through the run context (`tools/context.py`), never through messages.
+
+
 | Folder (under `src/goodpages_agent/`) | Holds | Framework imports? |
 | --- | --- | --- |
 | `domain/` | Pick rules, never-suggest filtering, reason checks, recap fact check, backtest | **Never** (a test enforces it) |

@@ -15,3 +15,12 @@ uv run pytest
 ```
 
 Contracts with the app are frozen and copied from Good Pages into `contracts/examples/` (`scripts/sync_contracts.sh`). See CLAUDE.md for the rules this repo keeps.
+
+## Deploy and the token test
+
+```bash
+uv run mda deploy                          # signs you in with your browser; prints the agent URL
+uv run python scripts/token_test.py        # signs you in to Good Pages, prints PASS or FAIL
+```
+
+Put `ANTHROPIC_API_KEY` and, after the first deploy, `AGENT_URL` in `.env` first.
