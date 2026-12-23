@@ -31,7 +31,7 @@ def main() -> int:
     thread = sys.argv[1]
     project = sys.argv[2] if len(sys.argv) > 2 else "goodpages-agent-production"
     flt = f'and(eq(metadata_key, "thread_id"), eq(metadata_value, "{thread}"))'
-    runs = list(Client().list_runs(project_name=project, filter=flt, limit=100))
+    runs = list(Client().list_runs(project_name=project, filter=flt))
     paths: set[str] = set()
     for r in runs:
         walk(
