@@ -191,3 +191,21 @@ def test_url_comes_from_the_environment(monkeypatch) -> None:
 def test_parse_sse_joins_data_lines_and_skips_other_fields() -> None:
     text = 'event: message\r\nid: 1\r\ndata: {"a":\r\ndata: 1}\r\n\r\n: comment\n\n'
     assert parse_sse(text) == [{"a": 1}]
+
+
+def test_list_tools_returns_the_server_tools() -> None:
+    def handler(request):
+        body = json.loads(request.content)
+        if "id" not in body:
+            return httpx.Response(202)
+        if body["method"] == "initialize":
+            result = {"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {}}
+        else:
+            assert body["method"] == "tools/list"
+            result = {"tools": [{"name": "get_up_next", "description": "Up next shelf."}]}
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
+
+    mcp = GoodPagesMcp(
+        TOKEN, url=URL, client=httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+    assert [t["name"] for t in asyncio.run(mcp.list_tools())] == ["get_up_next"]

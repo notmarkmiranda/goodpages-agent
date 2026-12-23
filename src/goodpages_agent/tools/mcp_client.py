@@ -199,6 +199,16 @@ class GoodPagesMcp:
         await self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
         return result
 
+    async def list_tools(self) -> list[dict[str, Any]]:
+        """The server's tools: name, description and input schema for each."""
+        if not self._initialized:
+            await self.initialize()
+        result = await self._request("tools/list", {})
+        tools = result.get("tools")
+        if not isinstance(tools, list):
+            raise ProtocolError("tools/list returned no tool list.")
+        return tools
+
     async def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
         """Call one tool and return its raw JSON output (initializing first if needed)."""
         if not self._initialized:
