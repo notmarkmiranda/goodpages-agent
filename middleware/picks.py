@@ -1,0 +1,84 @@
+"""Turns a run into a PicksResponse (contract C4).
+
+Before the run: clear the picks checked in an earlier run on the thread.
+After the run: build the response from the last check_picks result (only the
+picks that passed), with a new set id, this run's LangSmith trace id and,
+for Ask, the model's line back. It replaces the model's PicksAnswer as the
+run's ``structured_response``, which is what the app reads.
+"""
+
+from collections.abc import Mapping
+from typing import Annotated, Any, NotRequired
+from uuid import uuid4
+
+from langchain.agents.middleware import AgentMiddleware, AgentState
+from langgraph.config import get_config
+from langsmith.run_helpers import get_current_run_tree
+
+from goodpages_agent.domain.pick_check import CheckedPick
+from goodpages_agent.domain.picks_response import assemble_response
+from tools.check_picks import CHECKED_PICKS
+from tools.run_request import latest_request
+
+
+def _latest(_old: list[dict[str, Any]], new: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return new  # the newest check wins, even when two land in one step
+
+
+class PicksState(AgentState):
+    checked_picks: NotRequired[Annotated[list[dict[str, Any]], _latest]]
+
+
+def current_trace_id() -> str:
+    """This run's id, which is also the id of its root run in LangSmith.
+
+    The Agent Server puts the run id in the config's metadata (mda reads it
+    the same way); LangSmith's current trace id is the fallback. Empty when
+    neither exists (only outside a deployment, e.g. in tests).
+    """
+    try:
+        config = get_config()
+    except RuntimeError:
+        config = {}
+    for section in (config.get("metadata"), config.get("configurable")):
+        if isinstance(section, Mapping) and section.get("run_id"):
+            return str(section["run_id"])
+    run_tree = get_current_run_tree()
+    return str(run_tree.trace_id) if run_tree else ""
+
+
+def answer_message(answer: Any) -> str | None:
+    """The message in the model's PicksAnswer (a model or a dict), if any."""
+    if isinstance(answer, Mapping):
+        value = answer.get("message")
+    else:
+        value = getattr(answer, "message", None)
+    return value if isinstance(value, str) else None
+
+
+def build_response(state: Mapping[str, Any], trace_id: str) -> dict[str, Any] | None:
+    """The PicksResponse for a finished run, on the wire (camelCase); None when
+    the run wasn't a picks request (e.g. the token test)."""
+    request = latest_request(state.get("messages", []))
+    if request is None:
+        return None
+    checked = [CheckedPick.from_state(c) for c in state.get(CHECKED_PICKS) or []]
+    response = assemble_response(
+        checked,
+        request,
+        trace_id=trace_id,
+        set_id=str(uuid4()),
+        answer_message=answer_message(state.get("structured_response")),
+    )
+    return response.model_dump(by_alias=True)
+
+
+class PicksMiddleware(AgentMiddleware[PicksState]):
+    state_schema = PicksState
+
+    async def abefore_agent(self, state: PicksState, runtime: Any) -> dict[str, Any]:
+        return {CHECKED_PICKS: []}
+
+    async def aafter_agent(self, state: PicksState, runtime: Any) -> dict[str, Any] | None:
+        response = build_response(state, current_trace_id())
+        return {"structured_response": response} if response else None

@@ -43,7 +43,7 @@ class DraftPick(BaseModel):
         default=None, description='Open Library work id from search_books, e.g. "/works/OL1W".'
     )
     up_next_book_id: str | None = Field(
-        default=None, description="bookId from get_up_next, only for a book on Up next."
+        default=None, description="upNextBookId from get_up_next, only for a book on Up next."
     )
     reason: str = Field(description="One line drawn from this reader's own history.")
 

@@ -1,0 +1,54 @@
+"""The critic as a tool: the model proposes picks, code checks them.
+
+check_picks fetches the reader's data, runs every rule in
+goodpages_agent.domain.pick_check, and answers PASS or a list of problems to
+fix. It also saves the checked picks in the graph state ("checked_picks"):
+the final PicksResponse is built from them by code (middleware/picks.py), so
+the model can't change a pick after it was checked.
+"""
+
+from langchain.tools import tool
+from langchain_core.messages import ToolMessage
+from langgraph.types import Command
+from managed_deepagents import ManagedToolRuntime
+
+from goodpages_agent.domain.ask import max_pages_from_ask
+from goodpages_agent.domain.pick_check import CheckResult, DraftPick, check_pick_set
+from goodpages_agent.domain.pick_rules import MAX_PICKS
+from goodpages_agent.tools.reader_data import fetch_books, fetch_reader_data
+from tools.context import AgentContext
+from tools.goodpages import with_goodpages
+from tools.run_request import latest_request
+
+CHECKED_PICKS = "checked_picks"
+
+
+async def run_check(drafts: list[DraftPick], runtime) -> CheckResult | str:
+    """The check's result, or a message when Good Pages couldn't be read."""
+    request = latest_request((runtime.state or {}).get("messages", []))
+    max_pages = max_pages_from_ask(request.ask if request else None)
+
+    async def use(mcp) -> CheckResult:
+        data = await fetch_reader_data(mcp)
+        books = await fetch_books(mcp, drafts)
+        return check_pick_set(drafts, data, books, max_pages)
+
+    return await with_goodpages(runtime, use)
+
+
+@tool
+async def check_picks(
+    picks: list[DraftPick], runtime: ManagedToolRuntime[AgentContext]
+) -> Command | str:
+    """Check your proposed picks (up to three, an Up next pick last) against the reader's
+    data and the pick rules. Answers PASS, or the problems to fix before checking again."""
+    drafts = [DraftPick.model_validate(p) for p in picks[: MAX_PICKS + 1]]
+    outcome = await run_check(drafts, runtime)
+    if isinstance(outcome, str):
+        return outcome
+    return Command(
+        update={
+            CHECKED_PICKS: [c.to_state() for c in outcome.picks],
+            "messages": [ToolMessage(outcome.report(), tool_call_id=runtime.tool_call_id)],
+        }
+    )
