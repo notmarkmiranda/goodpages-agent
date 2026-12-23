@@ -48,6 +48,7 @@ def history(*picks, swap_days=14, cooldown_days=56):
                     "shownAt": p.get("shownAt", "2026-12-01T00:00:00Z"),
                     "outcome": p.get("outcome"),
                     "laterStatus": p.get("laterStatus"),
+                    **({"outcomeAt": p["outcomeAt"]} if "outcomeAt" in p else {}),
                 }
                 for p in picks
             ],
@@ -107,6 +108,41 @@ def test_swapped_cooldown_starts_after_the_swap_window() -> None:
     assert reason(candidate(), hist=hist) == "swapped within the cool-down"
     later = NeverSuggest([], hist, datetime(2026, 12, 25, tzinfo=UTC))
     assert later.reason(candidate()) is None
+
+
+def test_cooldown_starts_at_outcome_at_when_the_server_sends_it() -> None:
+    # Shown long ago but dismissed Dec 1: still cooling down on Dec 23.
+    hist = history(
+        {
+            "ol": "/works/OL1W",
+            "outcome": "dismissed",
+            "shownAt": "2026-01-01T00:00:00Z",
+            "outcomeAt": "2026-12-01T00:00:00Z",
+        }
+    )
+    assert reason(candidate(), hist=hist) == "dismissed within the cool-down"
+    # A swap with outcomeAt doesn't add the swap window again: back 56 days later.
+    swapped = history(
+        {
+            "ol": "/works/OL1W",
+            "outcome": "swapped",
+            "shownAt": "2026-10-01T00:00:00Z",
+            "outcomeAt": "2026-10-20T00:00:00Z",
+        }
+    )
+    assert reason(candidate(), hist=swapped) is None
+
+
+def test_outcome_at_null_falls_back_to_shown_at() -> None:
+    hist = history(
+        {
+            "ol": "/works/OL1W",
+            "outcome": "dismissed",
+            "shownAt": "2026-10-01T00:00:00Z",
+            "outcomeAt": None,
+        }
+    )
+    assert reason(candidate(), hist=hist) is None
 
 
 def test_unanswered_picks_do_not_block() -> None:

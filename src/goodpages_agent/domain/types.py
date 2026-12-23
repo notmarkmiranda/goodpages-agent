@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 
 Rating = Literal["up", "meh", "down"]
+PickTrigger = Literal["finished", "weekly", "ask", "swap"]
 PickOutcome = Literal["added", "started", "skipped", "dismissed", "swapped"]
 LaterStatus = Literal["finished", "abandoned"]
 
@@ -174,6 +175,8 @@ class PastPick(Model):
     shown_at: str
     outcome: PickOutcome | None
     later_status: LaterStatus | None
+    # When the reader acted (added to the contract Dec 23); older servers omit it.
+    outcome_at: str | None = None
 
 
 class PickHistorySettings(Model):
@@ -205,3 +208,29 @@ class Pick(Model):
     pace_note: str | None
     from_up_next: bool
     book_id: str | None
+
+
+class PicksRequest(Model):
+    """What the app sends: why picks are wanted, and (for Ask) what the reader typed.
+
+    ``outcomes`` are reports on earlier picks. They are posted to LangSmith as
+    feedback in a later step; until then they are accepted and not read, as
+    plain dicts so an unexpected shape never fails a run.
+    """
+
+    kind: Literal["picks"]
+    trigger: PickTrigger
+    finished_book_id: str | None = None
+    ask: str | None = None
+    outcomes: list[dict[str, Any]] = []
+
+
+class PicksResponse(Model):
+    """What the agent returns: up to three picks, its trace id and, for Ask, a line back."""
+
+    kind: Literal["picks"] = "picks"
+    set_id: str
+    trace_id: str
+    agent_version: str
+    picks: list[Pick]
+    message: str | None

@@ -58,6 +58,21 @@ def parse_time(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
+def _cooldown_start(pick: PastPick, history: PickHistory) -> datetime:
+    """When a dismissed or swapped pick's cool-down starts.
+
+    From outcomeAt when the server sends it. Older servers sent only shownAt: a
+    swap happens swapDays after the set was shown, so it starts then, and a
+    dismissal is counted from shownAt (the earliest it could have been).
+    """
+    if pick.outcome_at:
+        return parse_time(pick.outcome_at)
+    start = parse_time(pick.shown_at)
+    if pick.outcome == "swapped":
+        start += timedelta(days=history.settings.swap_days)
+    return start
+
+
 def _past_pick_rule(pick: PastPick, history: PickHistory, now: datetime) -> str | None:
     """Why a past pick blocks its book now, or None when it doesn't."""
     if pick.later_status:
@@ -67,12 +82,7 @@ def _past_pick_rule(pick: PastPick, history: PickHistory, now: datetime) -> str 
     if pick.outcome in ("added", "started"):
         return f"{pick.outcome} from an earlier pick"
     if pick.outcome in ("dismissed", "swapped"):
-        # The contract gives only shownAt, not when the outcome happened. A swap
-        # happens swapDays after the set was shown, so the cool-down starts then;
-        # a dismissal is counted from shownAt (the earliest it could have been).
-        start = parse_time(pick.shown_at)
-        if pick.outcome == "swapped":
-            start += timedelta(days=history.settings.swap_days)
+        start = _cooldown_start(pick, history)
         if now < start + timedelta(days=history.settings.cooldown_days):
             return f"{pick.outcome} within the cool-down"
     return None
