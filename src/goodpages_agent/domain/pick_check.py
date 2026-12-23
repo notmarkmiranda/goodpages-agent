@@ -1,0 +1,234 @@
+"""The critic: checks the model's proposed picks against the reader's data.
+
+The model proposes up to three books (a title, an Open Library work id or an
+Up next book id, and a reason). Code then does everything that has a right
+answer: it looks each book up, builds the Pick from real data (pages, cover,
+ISBN), adds the pace note, and lists every rule a pick breaks. The model only
+fixes what the report says; it never computes pace or decides a rule.
+"""
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from goodpages_agent.domain.book_key import book_key
+from goodpages_agent.domain.loans import loan_days_to_mention
+from goodpages_agent.domain.never_suggest import NeverSuggest
+from goodpages_agent.domain.numbers import numbers_in_data, numbers_in_text
+from goodpages_agent.domain.pace import pace_note
+from goodpages_agent.domain.pick_rules import MAX_PICKS, pick_set_violations
+from goodpages_agent.domain.reason_checks import history_facts, reason_problems
+from goodpages_agent.domain.types import (
+    BookDetails,
+    CurrentBooks,
+    FinishTimeline,
+    LibraryBook,
+    Pick,
+    PickHistory,
+    ReadingHistory,
+    UpNext,
+    UpNextBook,
+)
+
+
+class DraftPick(BaseModel):
+    """One pick as the model proposes it (the check_picks tool's input)."""
+
+    title: str = Field(description="The book's title, as the tool showed it.")
+    author: str | None = Field(default=None, description="The author, as the tool showed it.")
+    open_library_id: str | None = Field(
+        default=None, description='Open Library work id from search_books, e.g. "/works/OL1W".'
+    )
+    up_next_book_id: str | None = Field(
+        default=None, description="bookId from get_up_next, only for a book on Up next."
+    )
+    reason: str = Field(description="One line drawn from this reader's own history.")
+
+
+@dataclass(frozen=True)
+class ReaderData:
+    """Everything the check reads about the reader, fetched once per check."""
+
+    history: ReadingHistory
+    current: CurrentBooks
+    up_next: UpNext
+    pick_history: PickHistory
+    timeline: FinishTimeline
+    now: datetime
+
+    def library(self) -> list[LibraryBook]:
+        return [*self.history.books, *self.current.books, *self.up_next.books]
+
+    def up_next_book(self, book_id: str) -> UpNextBook | None:
+        return next((b for b in self.up_next.books if b.id == book_id), None)
+
+    def on_up_next(self, book: BookDetails) -> bool:
+        key = book_key(book.title, book.author)
+        return any(
+            (b.open_library_id and b.open_library_id == book.open_library_id)
+            or (key is not None and book_key(b.title, b.author) == key)
+            for b in self.up_next.books
+        )
+
+
+@dataclass(frozen=True)
+class CheckedPick:
+    pick: Pick
+    problems: list[str] = field(default_factory=list)
+
+    def to_state(self) -> dict[str, Any]:
+        return {"pick": self.pick.model_dump(by_alias=True), "problems": self.problems}
+
+    @classmethod
+    def from_state(cls, data: Mapping[str, Any]) -> "CheckedPick":
+        return cls(Pick.model_validate(data["pick"]), list(data.get("problems", [])))
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    picks: list[CheckedPick]
+    set_problems: list[str]
+
+    @property
+    def passed(self) -> bool:
+        return not self.set_problems and all(not c.problems for c in self.picks)
+
+    def report(self) -> str:
+        """What the model reads back: pass, or every problem to fix."""
+        if self.passed:
+            return "PASS: all picks keep the rules. Give your final answer now."
+        lines = ["FIX these, then call check_picks again with the whole set:"]
+        for c in self.picks:
+            status = "; ".join(c.problems) if c.problems else "ok"
+            lines.append(f"- pick {c.pick.position}: {status}")
+        lines += [f"- set: {p}" for p in self.set_problems]
+        return "\n".join(lines)
+
+
+# --- Building one pick -------------------------------------------------------
+
+
+def _from_up_next(book: UpNextBook, draft: DraftPick) -> Pick:
+    return Pick(
+        position=0,
+        title=book.title,
+        author=book.author,
+        pages=book.pages,
+        open_library_id=book.open_library_id,
+        isbn=book.isbn,
+        cover_url=None,
+        reason=draft.reason,
+        pace_note=None,
+        from_up_next=True,
+        book_id=book.id,
+    )
+
+
+def _from_details(book: BookDetails, draft: DraftPick) -> Pick:
+    return Pick(
+        position=0,
+        title=book.title,
+        author=book.author,
+        pages=book.pages,
+        open_library_id=book.open_library_id,
+        isbn=book.isbn,
+        cover_url=book.cover_url,
+        reason=draft.reason,
+        pace_note=None,
+        from_up_next=False,
+        book_id=None,
+    )
+
+
+def _from_draft(draft: DraftPick) -> Pick:
+    """A placeholder for a book that couldn't be found (it is never returned)."""
+    return Pick(
+        position=0,
+        title=draft.title,
+        author=draft.author,
+        pages=None,
+        open_library_id=draft.open_library_id,
+        isbn=None,
+        cover_url=None,
+        reason=draft.reason,
+        pace_note=None,
+        from_up_next=bool(draft.up_next_book_id),
+        book_id=draft.up_next_book_id,
+    )
+
+
+def _resolve(
+    draft: DraftPick, data: ReaderData, books: Mapping[str, BookDetails], rules: NeverSuggest
+) -> tuple[Pick, list[str]]:
+    """The real book behind a draft, and why it may not be picked (if so)."""
+    if draft.up_next_book_id:
+        shelf_book = data.up_next_book(draft.up_next_book_id)
+        if shelf_book is None:
+            return _from_draft(draft), ["upNextBookId is not on the Up next shelf"]
+        return _from_up_next(shelf_book, draft), []
+    if not draft.open_library_id:
+        return _from_draft(draft), ["needs an openLibraryId from search_books"]
+    details = books.get(draft.open_library_id)
+    if details is None:
+        return _from_draft(draft), ["not found on Open Library"]
+    pick = _from_details(details, draft)
+    if data.on_up_next(details):
+        return pick, ["it's on the reader's Up next shelf: pass its upNextBookId instead"]
+    blocked = rules.reason(details)
+    return pick, [f"may not be suggested: {blocked}"] if blocked else []
+
+
+def _page_problems(pick: Pick, max_pages: int | None) -> list[str]:
+    if max_pages is None:
+        return []
+    if pick.pages is None:
+        return [f"no page count to check against the Ask's limit of {max_pages}"]
+    if pick.pages > max_pages:
+        return [f"{pick.pages} pages; the Ask allows at most {max_pages}"]
+    return []
+
+
+def _loan_problems(pick: Pick, data: ReaderData) -> list[str]:
+    mentions_loans = any(w in pick.reason.lower() for w in ("loan", "library hold"))
+    if mentions_loans and loan_days_to_mention(data.up_next.settings) is None:
+        return ["mentions library loans, but this reader has library holds off"]
+    return []
+
+
+# --- The whole set -----------------------------------------------------------
+
+
+def available_numbers(data: ReaderData, books: Iterable[BookDetails]) -> set[float]:
+    """Numbers a reason may use: those in the tool results (pace left out:
+    the model never sees it and must not reason with it)."""
+    sources = [data.history, data.current, data.up_next, data.timeline, *books]
+    return numbers_in_data(sources, skip_keys=frozenset({"pace"}))
+
+
+def check_pick_set(
+    drafts: list[DraftPick],
+    data: ReaderData,
+    books: Mapping[str, BookDetails],
+    max_pages: int | None = None,
+) -> CheckResult:
+    """Build each pick from real data and list every rule it breaks."""
+    rules = NeverSuggest(data.library(), data.pick_history, data.now)
+    facts = history_facts(data.library())
+    numbers = available_numbers(data, books.values())
+    checked = []
+    for position, draft in enumerate(drafts, start=1):
+        pick, problems = _resolve(draft, data, books, rules)
+        note = pace_note(data.timeline.pace, pick.pages)
+        pick = pick.model_copy(update={"position": position, "pace_note": note})
+        note_numbers = {value for _, value in numbers_in_text(note or "")}
+        problems += _page_problems(pick, max_pages)
+        problems += _loan_problems(pick, data)
+        problems += reason_problems(pick, numbers | note_numbers, facts)
+        checked.append(CheckedPick(pick, problems))
+    set_problems = pick_set_violations([c.pick for c in checked])
+    if len(checked) < MAX_PICKS:
+        set_problems.append(f"{len(checked)} picks; propose {MAX_PICKS}")
+    return CheckResult(checked, set_problems)

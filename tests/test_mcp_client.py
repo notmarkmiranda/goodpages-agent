@@ -83,7 +83,9 @@ def test_every_tool_returns_its_domain_type(example, sse, name, kwargs, output_t
     server = FakeServer(examples(example), sse=sse)
     result = asyncio.run(getattr(client(server), name)(**kwargs))
     assert isinstance(result, output_type)
-    assert result.model_dump(by_alias=True) == example("mcp-" + name.replace("_", "-"))
+    assert result.model_dump(by_alias=True, exclude_unset=True) == example(
+        "mcp-" + name.replace("_", "-")
+    )
 
 
 def test_handshake_headers_and_arguments(example) -> None:

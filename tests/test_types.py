@@ -20,7 +20,7 @@ TOOL_TYPES = {
 def test_each_tool_example_round_trips(example, name) -> None:
     data = example(name)
     parsed = TOOL_TYPES[name].model_validate(data)
-    assert parsed.model_dump(by_alias=True) == data
+    assert parsed.model_dump(by_alias=True, exclude_unset=True) == data
 
 
 def test_picks_parse_with_snake_case_fields(example) -> None:

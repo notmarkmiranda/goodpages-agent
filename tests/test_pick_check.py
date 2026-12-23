@@ -1,0 +1,184 @@
+"""The critic (check_pick_set) on the contract examples plus two Open Library books."""
+
+from datetime import UTC, datetime
+
+import pytest
+
+from goodpages_agent.domain.pick_check import (
+    CheckedPick,
+    DraftPick,
+    ReaderData,
+    check_pick_set,
+)
+from goodpages_agent.domain.types import (
+    BookDetails,
+    CurrentBooks,
+    FinishTimeline,
+    PickHistory,
+    ReadingHistory,
+    UpNext,
+)
+
+NOW = datetime(2026, 12, 23, tzinfo=UTC)
+UP_NEXT_ID = "0b9d3a2e-1111-4c1a-9a00-000000000020"
+
+
+def details(ol, title, author, pages, in_library=False):
+    return BookDetails(
+        open_library_id=ol,
+        title=title,
+        author=author,
+        first_publish_year=None,
+        pages=pages,
+        isbn=None,
+        cover_url=f"https://covers.example/{ol[-4:]}.jpg",
+        subjects=[],
+        in_library=in_library,
+        description=None,
+    )
+
+
+BOOKS = {
+    b.open_library_id: b
+    for b in [
+        details("/works/OL16161669W", "The Night Circus", "Erin Morgenstern", 387),
+        details("/works/OL2W", "The Ocean at the End of the Lane", "Neil Gaiman", 181),
+        details("/works/OL17860744W", "Jonathan Strange & Mr Norrell", "Susanna Clarke", 782),
+        details("/works/OL20893680W", "Piranesi", "Susanna Clarke", 272, in_library=True),
+        details("/works/OL9W", "A Memory Called Empire", "Arkady Martine", 462),
+    ]
+}
+
+NIGHT_CIRCUS = DraftPick(
+    title="The Night Circus",
+    open_library_id="/works/OL16161669W",
+    reason="You gave Piranesi a 😀 and finished it in 6 days; another strange world.",
+)
+OCEAN = DraftPick(
+    title="The Ocean at the End of the Lane",
+    open_library_id="/works/OL2W",
+    reason="Short and dreamlike, like Piranesi.",
+)
+FROM_UP_NEXT = DraftPick(
+    title="A Memory Called Empire",
+    up_next_book_id=UP_NEXT_ID,
+    reason="It's number 1 on your Up next shelf, and science fiction like The Left Hand of "
+    "Darkness.",
+)
+
+
+@pytest.fixture
+def data(example) -> ReaderData:
+    return ReaderData(
+        history=ReadingHistory.model_validate(example("mcp-get-reading-history")),
+        current=CurrentBooks.model_validate(example("mcp-get-current-books")),
+        up_next=UpNext.model_validate(example("mcp-get-up-next")),
+        pick_history=PickHistory.model_validate(example("mcp-get-pick-history")),
+        timeline=FinishTimeline.model_validate(example("mcp-get-finish-timeline")),
+        now=NOW,
+    )
+
+
+def problems(result, position):
+    return result.picks[position - 1].problems
+
+
+def test_a_good_set_passes_and_code_fills_in_the_facts(data) -> None:
+    result = check_pick_set([NIGHT_CIRCUS, OCEAN, FROM_UP_NEXT], data, BOOKS)
+    assert result.passed, result.report()
+    first, second, third = (c.pick for c in result.picks)
+    assert (first.position, first.pages, first.cover_url) == (
+        1,
+        387,
+        BOOKS["/works/OL16161669W"].cover_url,
+    )
+    # Pace notes come from code: 387 / 38 pages a day ≈ 10 days, 181 / 38 ≈ 5, 462 / 38 ≈ 12.
+    assert first.pace_note == "About 10 days at your pace"
+    assert second.pace_note == "About 5 days at your pace"
+    assert third.pace_note == "About 12 days at your pace"
+    assert (third.from_up_next, third.book_id, third.position) == (True, UP_NEXT_ID, 3)
+    assert not first.from_up_next and first.book_id is None
+    assert result.report().startswith("PASS")
+
+
+def test_no_pace_means_no_pace_note(data) -> None:
+    no_pace = ReaderData(
+        **{**data.__dict__, "timeline": data.timeline.model_copy(update={"pace": None})}
+    )
+    result = check_pick_set([NIGHT_CIRCUS, OCEAN, FROM_UP_NEXT], no_pace, BOOKS)
+    assert [c.pick.pace_note for c in result.picks] == [None, None, None]
+
+
+def test_never_suggest_rules_block_library_and_skipped_books(data) -> None:
+    piranesi = DraftPick(
+        title="Piranesi", open_library_id="/works/OL20893680W", reason="Like Piranesi."
+    )
+    jsmn = DraftPick(
+        title="Jonathan Strange",
+        open_library_id="/works/OL17860744W",
+        reason="More Susanna Clarke.",
+    )
+    result = check_pick_set([piranesi, jsmn, FROM_UP_NEXT], data, BOOKS)
+    assert problems(result, 1) == ["may not be suggested: already in the reader's library"]
+    assert problems(result, 2) == ["may not be suggested: skipped before"]
+    assert not result.passed
+
+
+def test_a_book_must_exist_and_come_with_an_id(data) -> None:
+    unknown = DraftPick(title="Made Up", open_library_id="/works/OL0W", reason="Like Piranesi.")
+    no_id = DraftPick(title="No Id", reason="Like Piranesi.")
+    bad_shelf = DraftPick(title="Shelf", up_next_book_id="nope", reason="Like Piranesi.")
+    result = check_pick_set([unknown, no_id, bad_shelf], data, BOOKS)
+    assert problems(result, 1)[0] == "not found on Open Library"
+    assert problems(result, 2)[0] == "needs an openLibraryId from search_books"
+    assert problems(result, 3)[0] == "upNextBookId is not on the Up next shelf"
+
+
+def test_an_up_next_book_found_on_open_library_must_use_its_book_id(data) -> None:
+    by_work = DraftPick(
+        title="A Memory Called Empire", open_library_id="/works/OL9W", reason="Like Piranesi."
+    )
+    result = check_pick_set([NIGHT_CIRCUS, OCEAN, by_work], data, BOOKS)
+    assert "upNextBookId" in problems(result, 3)[0]
+
+
+def test_reasons_need_real_numbers_and_a_history_fact(data) -> None:
+    invented = NIGHT_CIRCUS.model_copy(update={"reason": "You finished Piranesi in 4 days."})
+    generic = OCEAN.model_copy(update={"reason": "A beloved modern classic."})
+    result = check_pick_set([invented, generic, FROM_UP_NEXT], data, BOOKS)
+    assert problems(result, 1) == ["reason has numbers not in any tool result: 4"]
+    assert problems(result, 2) == ["reason doesn't mention anything from the reader's history"]
+
+
+def test_reasons_may_not_use_the_pace_the_model_never_sees(data) -> None:
+    pace = NIGHT_CIRCUS.model_copy(update={"reason": "At 38 pages a day, like Piranesi."})
+    result = check_pick_set([pace, OCEAN, FROM_UP_NEXT], data, BOOKS)
+    assert problems(result, 1) == ["reason has numbers not in any tool result: 38"]
+
+
+def test_ask_page_limit(data) -> None:
+    result = check_pick_set([NIGHT_CIRCUS, OCEAN, FROM_UP_NEXT], data, BOOKS, max_pages=299)
+    assert problems(result, 1) == ["387 pages; the Ask allows at most 299"]
+    assert problems(result, 2) == []
+    assert problems(result, 3) == ["462 pages; the Ask allows at most 299"]
+
+
+def test_loans_only_with_library_holds_on(data) -> None:
+    loan = OCEAN.model_copy(update={"reason": "Like Piranesi, and short enough for one loan."})
+    result = check_pick_set([NIGHT_CIRCUS, loan, FROM_UP_NEXT], data, BOOKS)
+    assert problems(result, 2) == ["mentions library loans, but this reader has library holds off"]
+
+
+def test_set_rules_up_next_last_and_three_picks(data) -> None:
+    result = check_pick_set([FROM_UP_NEXT, NIGHT_CIRCUS], data, BOOKS)
+    assert "the Up next pick must be last" in result.set_problems
+    assert "2 picks; propose 3" in result.set_problems
+    report = result.report()
+    assert report.startswith("FIX")
+    assert "- pick 1: ok" in report and "- set: the Up next pick must be last" in report
+
+
+def test_checked_picks_survive_the_round_trip_through_state(data) -> None:
+    result = check_pick_set([NIGHT_CIRCUS, OCEAN, FROM_UP_NEXT], data, BOOKS)
+    for c in result.picks:
+        assert CheckedPick.from_state(c.to_state()) == c
