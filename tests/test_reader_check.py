@@ -2,7 +2,11 @@ import asyncio
 
 import httpx
 
-from goodpages_agent.domain.reader_check import find_tokens, reader_check_message
+from goodpages_agent.domain.reader_check import (
+    find_tokens,
+    reader_check_message,
+    verified_supabase_id,
+)
 from goodpages_agent.tools.supabase_user import fetch_user_id
 
 FAKE_JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlLXZhbHVlLWhlcmU"
@@ -56,3 +60,10 @@ def test_fetch_user_id_sends_token_and_reads_id() -> None:
 
 def test_fetch_user_id_returns_none_when_rejected() -> None:
     assert run(lambda req: httpx.Response(401, json={"msg": "bad jwt"})) is None
+
+
+def test_verified_id_is_the_supabase_sub_claim() -> None:
+    assert verified_supabase_id({"sub": "u1", "email": "x"}) == "u1"
+    assert verified_supabase_id({}) is None
+    assert verified_supabase_id(None) is None
+    assert verified_supabase_id({"sub": 7}) is None

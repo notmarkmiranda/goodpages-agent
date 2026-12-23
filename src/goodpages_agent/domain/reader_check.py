@@ -1,9 +1,20 @@
 """Pure checks for the sign-in path (no framework imports)."""
 
 import re
+from collections.abc import Mapping
 
 # A JWT: three base64url parts, header starting with {"alg" or {"typ" (eyJ...).
 _JWT = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
+
+
+def verified_supabase_id(claims: Mapping[str, object] | None) -> str | None:
+    """The verified reader's Supabase user id: the token's ``sub`` claim.
+
+    mda's ``principal.id`` is its own Agent Auth id for the reader, not the
+    Supabase id, so compare against the verified claims instead.
+    """
+    sub = claims.get("sub") if claims else None
+    return sub if isinstance(sub, str) and sub else None
 
 
 def reader_check_message(

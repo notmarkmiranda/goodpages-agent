@@ -56,7 +56,7 @@ async def main() -> int:
         thread["thread_id"],
         "goodpages-agent",
         input={"messages": [{"role": "user", "content": "Check the reader."}]},
-        context={"supabase_token": token},
+        context={"auth": {"supabase_token": token}},
     )
     messages = result.get("messages", []) if isinstance(result, dict) else []
     reply = messages[-1].get("content") if messages else str(result)
