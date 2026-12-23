@@ -51,3 +51,20 @@ Signs you in the same way, sends a PicksRequest to the deployed agent as you, an
 2. **Candidate finder**: it searches Open Library and proposes three books.
 3. **Critic** (`check_picks`, code): looks each book up, builds the pick from real data, adds the pace note, and reports every broken rule (never-suggest, one Up next pick and last, numbers in the reason, a fact from the reader's history, the Ask's page limit, loans). The model fixes and checks again, at most three times.
 4. **Answer** (code): the PicksResponse is built from the picks that passed, with the run id as the trace id.
+
+## Recap test and eval
+
+```bash
+uv run python scripts/recap_test.py              # Your 2026 in Pages, as you
+uv run python scripts/recap_eval.py --dry-run --fake   # pipeline over goodpages-recap, scripted model
+uv run python scripts/recap_eval.py              # real model, LangSmith experiment "recap-v1-..."
+```
+
+`recap_test.py` signs you in, sends `{"kind":"recap","year":2026}` and prints each card's line, whether it passed the fact check, the reader type, the trace id and the thread id.
+
+## How a recap run works
+
+1. **Facts** (code): `get_year_facts` as the reader. The cards the facts support are worked out with the app's skip rules.
+2. **Copy** (one model call): one short line per card, from the YearFacts only (wrapped as untrusted data). The readerType line is the type's description; the name stays the rules-based one.
+3. **Check** (code): every number and title must be in the facts; short; never "Wrapped". Failing lines get one retry that names the problems; a line that still fails is marked `passedFactCheck: false` and the app shows its template.
+4. **Answer** (code): the RecapResponse, with the run id as the trace id. The picks loop never runs.
