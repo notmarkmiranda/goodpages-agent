@@ -211,3 +211,31 @@ def test_list_tools_returns_the_server_tools() -> None:
         TOKEN, url=URL, client=httpx.AsyncClient(transport=httpx.MockTransport(handler))
     )
     assert [t["name"] for t in asyncio.run(mcp.list_tools())] == ["get_up_next"]
+
+
+def test_parallel_calls_each_get_their_own_reply(example) -> None:
+    """The critic fires several calls at once; each must match its own reply id."""
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if "id" not in body:
+            return httpx.Response(202)
+        if body["method"] == "initialize":
+            result = {"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {}}
+        else:
+            # Answer later than the next request arrives, so the calls overlap.
+            await asyncio.sleep(0.01)
+            output = example("mcp-get-up-next")
+            result = {"structuredContent": output, "content": []}
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
+
+    async def go():
+        async with GoodPagesMcp(
+            TOKEN, url=URL, client=httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        ) as mcp:
+            await mcp.initialize()
+            return await asyncio.gather(*(mcp.get_up_next() for _ in range(5)))
+
+    results = asyncio.run(go())
+    assert len(results) == 5
+    assert all(r.settings.loan_days == 21 for r in results)

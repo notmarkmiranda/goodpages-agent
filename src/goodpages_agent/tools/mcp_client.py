@@ -179,10 +179,13 @@ class GoodPagesMcp:
         return await self._client.post(self.url, json=message, headers=self._headers())
 
     async def _request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        # Keep this request's own id: parallel requests move the shared counter on
+        # while this one waits for its reply.
         self._next_id += 1
-        message = {"jsonrpc": "2.0", "id": self._next_id, "method": method, "params": params}
+        request_id = self._next_id
+        message = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
         response = await self._post(message)
-        result = rpc_reply(response, self._next_id)
+        result = rpc_reply(response, request_id)
         # A stateful server names the session on initialize; send it back after.
         self._session_id = self._session_id or response.headers.get("mcp-session-id")
         return result
