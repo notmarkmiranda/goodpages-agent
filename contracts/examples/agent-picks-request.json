@@ -1,0 +1,14 @@
+{
+	"kind": "picks",
+	"trigger": "finished",
+	"finishedBookId": "0b9d3a2e-1111-4c1a-9a00-000000000001",
+	"outcomes": [
+		{
+			"traceId": "1d2e3f40-3333-4c3c-9c00-000000000001",
+			"setId": "6f1c2d3e-2222-4b2b-8b00-000000000001",
+			"position": 1,
+			"outcome": "skipped",
+			"laterStatus": null
+		}
+	]
+}

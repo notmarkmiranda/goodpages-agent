@@ -1,0 +1,25 @@
+{
+	"books": [
+		{
+			"id": "0b9d3a2e-1111-4c1a-9a00-000000000020",
+			"title": "A Memory Called Empire",
+			"author": "Arkady Martine",
+			"pages": 462,
+			"tags": [
+				"science fiction"
+			],
+			"rating": null,
+			"isbn": null,
+			"openLibraryId": null,
+			"referredBy": null,
+			"reread": false,
+			"rank": 1,
+			"hold": null
+		}
+	],
+	"total": 1,
+	"settings": {
+		"libraryHolds": false,
+		"loanDays": 21
+	}
+}

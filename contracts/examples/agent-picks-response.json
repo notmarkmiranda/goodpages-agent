@@ -1,0 +1,35 @@
+{
+	"kind": "picks",
+	"setId": "6f1c2d3e-2222-4b2b-8b00-000000000002",
+	"traceId": "1d2e3f40-3333-4c3c-9c00-000000000002",
+	"agentVersion": "picks-v1",
+	"picks": [
+		{
+			"position": 1,
+			"title": "The Night Circus",
+			"author": "Erin Morgenstern",
+			"pages": 387,
+			"openLibraryId": "/works/OL16161669W",
+			"isbn": null,
+			"coverUrl": null,
+			"reason": "You gave Piranesi a 😀 and finished it in 6 days; this is another quiet, strange world to get lost in.",
+			"paceNote": "About 10 days at your pace",
+			"fromUpNext": false,
+			"bookId": null
+		},
+		{
+			"position": 2,
+			"title": "A Memory Called Empire",
+			"author": "Arkady Martine",
+			"pages": 462,
+			"openLibraryId": null,
+			"isbn": null,
+			"coverUrl": null,
+			"reason": "It's number 1 on your Up next shelf, and it's science fiction like The Left Hand of Darkness, which you're reading now.",
+			"paceNote": "About 12 days at your pace",
+			"fromUpNext": true,
+			"bookId": "0b9d3a2e-1111-4c1a-9a00-000000000020"
+		}
+	],
+	"message": null
+}

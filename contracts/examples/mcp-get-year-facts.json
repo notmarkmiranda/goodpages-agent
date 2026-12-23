@@ -1,0 +1,181 @@
+{
+	"facts": {
+		"version": 1,
+		"year": 2026,
+		"cutoff": "2026-12-22",
+		"displayName": "Mark",
+		"booksFinished": 4,
+		"finishedPages": 1030,
+		"booksWithoutPages": 1,
+		"estimatedLeftOut": 0,
+		"loggedPages": 1223,
+		"daysLogged": 41,
+		"months": [
+			{
+				"month": 1,
+				"booksFinished": 1,
+				"finishedPages": 0,
+				"loggedPages": 0
+			},
+			{
+				"month": 2,
+				"booksFinished": 0,
+				"finishedPages": 0,
+				"loggedPages": 0
+			},
+			{
+				"month": 3,
+				"booksFinished": 1,
+				"finishedPages": 304,
+				"loggedPages": 0
+			},
+			{
+				"month": 4,
+				"booksFinished": 0,
+				"finishedPages": 0,
+				"loggedPages": 0
+			},
+			{
+				"month": 5,
+				"booksFinished": 0,
+				"finishedPages": 0,
+				"loggedPages": 0
+			},
+			{
+				"month": 6,
+				"booksFinished": 0,
+				"finishedPages": 0,
+				"loggedPages": 0
+			},
+			{
+				"month": 7,
+				"booksFinished": 0,
+				"finishedPages": 0,
+				"loggedPages": 120
+			},
+			{
+				"month": 8,
+				"booksFinished": 1,
+				"finishedPages": 454,
+				"loggedPages": 334
+			},
+			{
+				"month": 9,
+				"booksFinished": 0,
+				"finishedPages": 0,
+				"loggedPages": 0
+			},
+			{
+				"month": 10,
+				"booksFinished": 1,
+				"finishedPages": 272,
+				"loggedPages": 649
+			},
+			{
+				"month": 11,
+				"booksFinished": 0,
+				"finishedPages": 0,
+				"loggedPages": 80
+			},
+			{
+				"month": 12,
+				"booksFinished": 0,
+				"finishedPages": 0,
+				"loggedPages": 40
+			}
+		],
+		"busiestMonth": {
+			"month": 10,
+			"booksFinished": 1,
+			"finishedPages": 272,
+			"loggedPages": 649
+		},
+		"longestStreak": {
+			"days": 12,
+			"from": "2026-10-01",
+			"to": "2026-10-12"
+		},
+		"busiestDay": {
+			"date": "2026-10-11",
+			"pages": 96
+		},
+		"favorite": {
+			"id": "0b9d3a2e-1111-4c1a-9a00-000000000001",
+			"title": "Piranesi",
+			"author": "Susanna Clarke",
+			"pages": 272,
+			"coverUrl": "https://covers.openlibrary.org/b/id/10520658-M.jpg",
+			"finishedOn": "2026-10-12",
+			"rating": "up",
+			"daysTaken": 6,
+			"reread": false
+		},
+		"topAuthor": null,
+		"topTag": {
+			"tag": "fantasy",
+			"books": 2
+		},
+		"didNotLand": {
+			"id": "0b9d3a2e-1111-4c1a-9a00-000000000003",
+			"title": "The Midnight Library",
+			"author": "Matt Haig",
+			"pages": 304,
+			"coverUrl": null,
+			"finishedOn": "2026-03-20",
+			"rating": "down",
+			"daysTaken": null,
+			"reread": false
+		},
+		"readerType": {
+			"id": "sprinter",
+			"name": "The Sprinter"
+		},
+		"books": [
+			{
+				"id": "0b9d3a2e-1111-4c1a-9a00-000000000001",
+				"title": "Piranesi",
+				"author": "Susanna Clarke",
+				"pages": 272,
+				"coverUrl": "https://covers.openlibrary.org/b/id/10520658-M.jpg",
+				"finishedOn": "2026-10-12",
+				"rating": "up",
+				"daysTaken": 6,
+				"reread": false
+			},
+			{
+				"id": "0b9d3a2e-1111-4c1a-9a00-000000000002",
+				"title": "Dungeon Crawler Carl",
+				"author": "Matt Dinniman",
+				"pages": 454,
+				"coverUrl": null,
+				"finishedOn": "2026-08-03",
+				"rating": "up",
+				"daysTaken": 11,
+				"reread": false
+			},
+			{
+				"id": "0b9d3a2e-1111-4c1a-9a00-000000000003",
+				"title": "The Midnight Library",
+				"author": "Matt Haig",
+				"pages": 304,
+				"coverUrl": null,
+				"finishedOn": "2026-03-20",
+				"rating": "down",
+				"daysTaken": null,
+				"reread": false
+			},
+			{
+				"id": "0b9d3a2e-1111-4c1a-9a00-000000000004",
+				"title": "Untitled draft",
+				"author": null,
+				"pages": null,
+				"coverUrl": null,
+				"finishedOn": "2026-01-05",
+				"rating": null,
+				"daysTaken": null,
+				"reread": false
+			}
+		]
+	},
+	"frozen": true
+}

@@ -1,0 +1,25 @@
+{
+	"kind": "recap",
+	"year": 2026,
+	"traceId": "1d2e3f40-3333-4c3c-9c00-000000000003",
+	"agentVersion": "recap-v1",
+	"cards": {
+		"bigNumber": {
+			"line": "4 books, 1,030 pages, and one very good October.",
+			"passedFactCheck": true
+		},
+		"busiestMonth": {
+			"line": "October was your month: 649 pages logged.",
+			"passedFactCheck": true
+		},
+		"didNotLand": {
+			"line": "The Midnight Library and you agreed to disagree.",
+			"passedFactCheck": true
+		}
+	},
+	"readerType": {
+		"name": "The Sprinter",
+		"description": "Short bursts, big finishes: your favorite took 6 days."
+	},
+	"order": null
+}

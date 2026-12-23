@@ -1,0 +1,28 @@
+{
+	"books": [
+		{
+			"id": "0b9d3a2e-1111-4c1a-9a00-000000000010",
+			"title": "The Left Hand of Darkness",
+			"author": "Ursula K. Le Guin",
+			"pages": 304,
+			"tags": [
+				"science fiction"
+			],
+			"rating": null,
+			"isbn": null,
+			"openLibraryId": "/works/OL59800W",
+			"referredBy": null,
+			"reread": false,
+			"startedOn": "2026-12-15",
+			"percent": 42,
+			"pagesLeft": 176,
+			"dueDate": null,
+			"goal": {
+				"type": "date",
+				"date": "2027-01-04",
+				"pagesPerDay": null
+			},
+			"goalStatus": "on-track"
+		}
+	]
+}

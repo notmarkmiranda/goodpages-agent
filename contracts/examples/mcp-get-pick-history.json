@@ -1,0 +1,18 @@
+{
+	"picks": [
+		{
+			"setId": "6f1c2d3e-2222-4b2b-8b00-000000000001",
+			"position": 1,
+			"title": "Jonathan Strange & Mr Norrell",
+			"author": "Susanna Clarke",
+			"openLibraryId": "/works/OL17860744W",
+			"shownAt": "2026-12-20T18:04:00Z",
+			"outcome": "skipped",
+			"laterStatus": null
+		}
+	],
+	"settings": {
+		"swapDays": 14,
+		"cooldownDays": 56
+	}
+}

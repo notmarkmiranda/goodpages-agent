@@ -1,0 +1,24 @@
+{
+	"months": [
+		{
+			"month": "2026-10",
+			"booksFinished": 1,
+			"finishedPages": 272
+		},
+		{
+			"month": "2026-11",
+			"booksFinished": 0,
+			"finishedPages": 0
+		},
+		{
+			"month": "2026-12",
+			"booksFinished": 0,
+			"finishedPages": 0
+		}
+	],
+	"pace": {
+		"pagesPerDay": 38,
+		"source": "logs",
+		"basis": "from 4 books logged in Good Pages"
+	}
+}
