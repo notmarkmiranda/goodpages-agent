@@ -234,3 +234,48 @@ class PicksResponse(Model):
     agent_version: str
     picks: list[Pick]
     message: str | None
+
+
+CardId = Literal[
+    "intro",
+    "bigNumber",
+    "busiestMonth",
+    "streak",
+    "favorite",
+    "topAuthorOrTag",
+    "didNotLand",
+    "readerType",
+    "coverWall",
+]
+
+
+class RecapRequest(Model):
+    """What the app sends for Your Year in Pages: just the year (facts come from
+    get_year_facts)."""
+
+    kind: Literal["recap"]
+    year: int
+
+
+class RecapCard(Model):
+    """The AI's line for one card. False: the app shows the card's template line."""
+
+    line: str
+    passed_fact_check: bool
+
+
+class ReaderTypeCopy(Model):
+    name: str
+    description: str
+
+
+class RecapResponse(Model):
+    """What the agent returns for a recap: lines for the cards the facts support."""
+
+    kind: Literal["recap"] = "recap"
+    year: int
+    trace_id: str
+    agent_version: str
+    cards: dict[CardId, RecapCard]
+    reader_type: ReaderTypeCopy | None
+    order: list[CardId] | None
