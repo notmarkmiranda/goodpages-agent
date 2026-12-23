@@ -17,6 +17,15 @@ uv run pytest
 
 Contracts with the app are frozen and copied from Good Pages into `contracts/examples/` (`scripts/sync_contracts.sh`). See CLAUDE.md for the rules this repo keeps.
 
+## Offline datasets
+
+```bash
+uv run python scripts/build_datasets.py --dry-run   # build from data/*.json and count
+LANGSMITH_API_KEY=... uv run python scripts/build_datasets.py   # create or update in LangSmith
+```
+
+`data/` (gitignored) holds the rows the datasets are built from: read-only SELECTs on the `reading` schema, and YearFacts from Good Pages' `buildYearFacts` (`node --experimental-strip-types scripts/year_facts.mts <prettygoodreads> facts <input>`). See the script's docstring for the file formats.
+
 ## Deploy and the token test
 
 ```bash
