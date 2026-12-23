@@ -4,7 +4,8 @@ The AI agent for [Good Pages](https://goodpages.app): **next-book picks** (three
 
 - Reads reading data only through the Good Pages MCP server (`/api/mcp`, read-only), as the signed-in reader.
 - Runs on LangSmith with mda; every run is traced, judged online by raven-1, and fed into offline datasets.
-- Business logic in `src/goodpages_agent/domain/` never imports framework code.
+- Business logic in `src/goodpages_agent/domain/` never imports framework code: the never-suggest filter, pick-set rules, reason and recap fact checks, pace notes.
+- `src/goodpages_agent/tools/mcp_client.py` calls the MCP server and returns domain types; `src/goodpages_agent/evals/evaluators.py` holds the code evaluators.
 
 ## Setup
 

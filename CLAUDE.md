@@ -19,6 +19,12 @@ mda files live at the repo root: `agent.py` (the entry, `define_deep_agent`), `i
 | `agent/` | mda or deepagents wiring, subagent prompts | Yes |
 | `evals/` | Datasets, evaluators, experiment scripts | LangSmith SDK only |
 
+What's there now:
+
+- `domain/types.py`: pydantic models mirroring the contracts (snake_case in Python, camelCase on the wire). `book_key.py` ports Good Pages `bookKey` and `parseIsbn` (keep them in step; the tests repeat the TypeScript cases). `never_suggest.py`, `pick_rules.py`, `reason_checks.py` and `numbers.py`, `pace.py`, `loans.py`, `ask.py`, `recap_check.py` hold the rules below.
+- `tools/mcp_client.py`: `GoodPagesMcp`, the MCP client (httpx, Streamable HTTP, `GOODPAGES_MCP_URL`); McpErrors become `AiDisabled`, `Unauthorized`, etc. `tools/supabase_user.py`: who a token belongs to (D1).
+- `evals/evaluators.py`: code evaluators, plain functions `(outputs, reference_outputs, inputs) -> {key, score, comment}`.
+
 Every deterministic function gets a pytest test, including each evaluator on known good and bad examples.
 
 ## Security rules
