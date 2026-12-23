@@ -43,6 +43,18 @@ def sign_in(email: str) -> str:
     return r.json()["access_token"]
 
 
+def agent_reply(result: object) -> str:
+    """The agent's answer: the message in its structured response (the picks agent
+    answers in that shape), else the last message's text."""
+    if not isinstance(result, dict):
+        return str(result)
+    structured = result.get("structured_response")
+    if isinstance(structured, dict) and isinstance(structured.get("message"), str):
+        return structured["message"]
+    messages = result.get("messages", [])
+    return str(messages[-1].get("content")) if messages else str(result)
+
+
 async def main() -> int:
     load_env()
     url = os.environ.get("AGENT_URL")
@@ -58,8 +70,7 @@ async def main() -> int:
         input={"messages": [{"role": "user", "content": "Check the reader."}]},
         context={"auth": {"supabase_token": token}},
     )
-    messages = result.get("messages", []) if isinstance(result, dict) else []
-    reply = messages[-1].get("content") if messages else str(result)
+    reply = agent_reply(result)
     print(f"\nAgent says: {reply}")
     print(f"Thread id (send this to Claude to check traces for leaks): {thread['thread_id']}")
     return 0 if isinstance(reply, str) and reply.startswith("PASS") else 1
