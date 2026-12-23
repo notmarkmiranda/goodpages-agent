@@ -35,6 +35,8 @@ uv run python scripts/token_test.py        # signs you in to Good Pages, prints 
 
 Put `ANTHROPIC_API_KEY` and, after the first deploy, `AGENT_URL` in `.env` first.
 
+The Good Pages app calls the deployment from the browser, so `.env` needs `MDA_CORS_ORIGINS=https://goodpages.app,https://prettygoodreads.vercel.app` (see `.env.example`); `mda deploy` turns it into the deployment's `CORS_ALLOW_ORIGINS`. Redeploy after changing it.
+
 ## Picks test
 
 ```bash
