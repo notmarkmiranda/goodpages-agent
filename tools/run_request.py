@@ -24,9 +24,19 @@ def message_text(message: BaseMessage) -> str:
     return "".join(parts)
 
 
+def latest_human_text(messages: Sequence[Any]) -> str | None:
+    """The text of the newest message the app sent.
+
+    Human messages the runtime adds itself (mda's notices, summaries) carry an
+    ``lc_source`` and are skipped: they are never the request.
+    """
+    for message in reversed(messages):
+        if isinstance(message, HumanMessage) and "lc_source" not in message.additional_kwargs:
+            return message_text(message)
+    return None
+
+
 def latest_request(messages: Sequence[Any]) -> PicksRequest | None:
     """The PicksRequest in the newest human message, or None if it isn't one."""
-    for message in reversed(messages):
-        if isinstance(message, HumanMessage):
-            return parse_picks_request(message_text(message))
-    return None
+    text = latest_human_text(messages)
+    return parse_picks_request(text) if text is not None else None
