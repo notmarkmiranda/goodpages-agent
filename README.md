@@ -34,3 +34,20 @@ uv run python scripts/token_test.py        # signs you in to Good Pages, prints 
 ```
 
 Put `ANTHROPIC_API_KEY` and, after the first deploy, `AGENT_URL` in `.env` first.
+
+## Picks test
+
+```bash
+uv run python scripts/picks_test.py                                   # weekly picks
+uv run python scripts/picks_test.py --ask "something under 300 pages" # an Ask
+uv run python scripts/picks_test.py --trigger finished --finished-book-id <reading.books id>
+```
+
+Signs you in the same way, sends a PicksRequest to the deployed agent as you, and prints the three picks (reason, pace note, Up next flag), the trace id and the thread id. Then `uv run python scripts/scan_trace.py <thread id>` checks that thread's traces for tokens.
+
+## How a picks run works
+
+1. **History reader**: the model reads the reader's history, current books, Up next and past picks (read-only MCP tools, compact views, untrusted text marked as data).
+2. **Candidate finder**: it searches Open Library and proposes three books.
+3. **Critic** (`check_picks`, code): looks each book up, builds the pick from real data, adds the pace note, and reports every broken rule (never-suggest, one Up next pick and last, numbers in the reason, a fact from the reader's history, the Ask's page limit, loans). The model fixes and checks again, at most three times.
+4. **Answer** (code): the PicksResponse is built from the picks that passed, with the run id as the trace id.

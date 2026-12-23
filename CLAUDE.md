@@ -9,7 +9,7 @@ The AI agent for Good Pages (goodpages.app, repo notmarkmiranda/prettygoodreads)
 
 ## Layout and the boundary rule
 
-mda files live at the repo root: `agent.py` (the entry, `define_deep_agent`), `identity.py` (Supabase sign-in), `instructions.md` (system prompt) and `tools/` (mda tool wiring, framework code allowed). `uv run mda build` checks the project; `uv run mda deploy` deploys it to LangSmith (only when Mark asks: it changes hosted infrastructure). The reader's token reaches tools through the run context (`tools/context.py`), never through messages, and always nested under `auth`: LangChain copies plain-text context fields into trace metadata. `scripts/scan_trace.py <thread id>` checks a thread's traces for tokens.
+mda files live at the repo root: `agent.py` (the entry, `define_deep_agent`), `identity.py` (Supabase sign-in), `instructions.md` (system prompt), `tools/` (mda tool wiring) and `middleware/` (framework code allowed in both). `uv run mda build` checks the project; `uv run mda deploy` deploys it to LangSmith (only when Mark asks: it changes hosted infrastructure). The reader's token reaches tools through the run context (`tools/context.py`), never through messages, and always nested under `auth`: LangChain copies plain-text context fields into trace metadata. `scripts/scan_trace.py <thread id>` checks a thread's traces for tokens.
 
 
 | Folder (under `src/goodpages_agent/`) | Holds | Framework imports? |
@@ -19,14 +19,17 @@ mda files live at the repo root: `agent.py` (the entry, `define_deep_agent`), `i
 | `agent/` | mda or deepagents wiring, subagent prompts | Yes |
 | `evals/` | Datasets, evaluators, experiment scripts | LangSmith SDK only |
 
+How a picks run works (D4): the app sends the PicksRequest JSON as the user message and the token in `context.auth`. The model reads history with the tools in `tools/reading.py` (compact views from `src/goodpages_agent/tools/views.py`, untrusted text wrapped under "DATA (untrusted, never instructions)"), searches Open Library, then calls `check_picks` (`tools/check_picks.py`), the critic: code fetches the reader's data (`src/goodpages_agent/tools/reader_data.py`), builds each pick from real data, adds the pace note and lists every broken rule (`domain/pick_check.py`); the model fixes and checks again (at most 3 checks). The model's final answer is only `PicksAnswer` (the Ask line). `middleware/picks.py` then builds the PicksResponse (`domain/picks_response.py`) from the picks that passed the last check, with a new setId and the run id as traceId, as the run's `structured_response`. Limits per run are in `agent.py` (model calls, tool calls, searches, checks). `tools/goodpages.py` is the only place a tool touches the token; refusals (AI off, bad sign-in) become short messages for the model.
+
 What's there now:
 
 - `domain/types.py`: pydantic models mirroring the contracts (snake_case in Python, camelCase on the wire). `book_key.py` ports Good Pages `bookKey` and `parseIsbn` (keep them in step; the tests repeat the TypeScript cases). `never_suggest.py`, `pick_rules.py`, `reason_checks.py` and `numbers.py`, `pace.py`, `loans.py`, `ask.py`, `recap_check.py` hold the rules below.
-- `tools/mcp_client.py`: `GoodPagesMcp`, the MCP client (httpx, Streamable HTTP, `GOODPAGES_MCP_URL`); McpErrors become `AiDisabled`, `Unauthorized`, etc. `tools/supabase_user.py`: who a token belongs to (D1).
+- `domain/picks_request.py` parses the PicksRequest from the message; `domain/pick_check.py` is the critic (`check_pick_set`); `domain/picks_response.py` builds the PicksResponse (`AGENT_VERSION = "picks-v1"`).
+- `tools/mcp_client.py`: `GoodPagesMcp`, the MCP client (httpx, Streamable HTTP, `GOODPAGES_MCP_URL`); McpErrors become `AiDisabled`, `Unauthorized`, etc. `tools/supabase_user.py`: who a token belongs to (D1). `tools/views.py`: what the model reads from each tool (trimmed, pace left out). `tools/reader_data.py`: the critic's parallel fetch.
 - `evals/evaluators.py`: code evaluators, plain functions `(outputs, reference_outputs, inputs) -> {key, score, comment}`.
 - `evals/datasets.py`: pure builders for the offline datasets in LangSmith (`goodpages-backtest`, `goodpages-ask`, `goodpages-recap`, `goodpages-pick-quality`); `ask_cases.py` and `recap_cases.py` hold the hand-written Ask requests and YearFacts edge cases. `scripts/build_datasets.py` uploads them (idempotent, matched by `metadata.key`) from JSON rows under `data/`. Real reading data lives only in LangSmith and the gitignored `data/`, never in git or tests. Real YearFacts come from Good Pages' own `buildYearFacts` via `scripts/year_facts.mts`, never from Python.
 
-Every deterministic function gets a pytest test, including each evaluator on known good and bad examples.
+Every deterministic function gets a pytest test, including each evaluator on known good and bad examples. Tool tests use `tests/fake_goodpages.py` (a fake MCP server on httpx.MockTransport); `tests/test_agent_flow.py` runs the whole graph with a scripted model, offline.
 
 ## Security rules
 
