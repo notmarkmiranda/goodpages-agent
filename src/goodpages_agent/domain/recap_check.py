@@ -63,7 +63,7 @@ def _month_names(facts: YearFacts) -> set[str]:
 
 def _known_names(facts: YearFacts) -> set[str]:
     """Capitalised words the line may use: titles, people, months and labels."""
-    names = _titles(facts) | _month_names(facts) | set(_ALWAYS_ALLOWED)
+    names = _titles(facts) | _month_names(facts) | _date_month_names(facts) | set(_ALWAYS_ALLOWED)
     for b in _fact_books(facts):
         if b.get("author"):
             names.add(b["author"])
@@ -120,12 +120,41 @@ def _capitalised_runs(text: str) -> list[str]:
     return runs
 
 
+_ISO_DATE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+
+
+def _fact_dates(value: Any) -> list[tuple[int, int, int]]:
+    """Every ISO date in the facts, as (year, month, day)."""
+    if isinstance(value, dict):
+        return [d for v in value.values() for d in _fact_dates(v)]
+    if isinstance(value, list):
+        return [d for v in value for d in _fact_dates(v)]
+    if isinstance(value, str) and (m := _ISO_DATE.match(value)):
+        return [(int(m.group(1)), int(m.group(2)), int(m.group(3)))]
+    return []
+
+
+def _strip_fact_dates(text: str, facts: YearFacts) -> str:
+    """Remove dates the facts hold, written "October 1" or "October 1, 2026", so their
+    digits aren't checked as claims ("from September 3 to December 22"). A day number
+    only counts next to its month, so small numbers can't pass by accident."""
+    for _, month, day in _fact_dates(facts):
+        name = MONTH_NAMES[month - 1]
+        text = re.sub(rf"\b{name}\s+{day}(st|nd|rd|th)?\b", name, text, flags=re.IGNORECASE)
+    return text
+
+
+def _date_month_names(facts: YearFacts) -> set[str]:
+    """Month names of the facts' dates, so a line may name them."""
+    return {MONTH_NAMES[month - 1] for _, month, _ in _fact_dates(facts)}
+
+
 def check_recap_line(facts: YearFacts, line: str) -> FactCheck:
     """Pass only if every number and every title in the line is in the facts."""
     titles = _titles(facts)
     # Numbers inside a known title ("1984") aren't claims about the year.
     bad_numbers = unsupported_numbers(
-        _strip_names(line, titles), numbers_in_data(facts, _NOT_CLAIMS)
+        _strip_fact_dates(_strip_names(line, titles), facts), numbers_in_data(facts, _NOT_CLAIMS)
     )
 
     lower_titles = {t.lower() for t in titles}

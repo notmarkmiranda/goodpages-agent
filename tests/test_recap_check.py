@@ -57,3 +57,12 @@ def test_month_numbers_do_not_count_as_facts(example) -> None:
 def test_numbers_inside_a_known_title_are_fine() -> None:
     facts = {"books": [{"title": "1984", "author": "George Orwell"}], "booksFinished": 1}
     assert check_recap_line(facts, "1984 was your 1 book.").passed
+
+
+def test_a_streak_line_may_name_its_dates(example) -> None:
+    """Found live (Dec 28): "from September 3 to December 22" failed on 3 and 22."""
+    facts = example("year-facts")  # longestStreak 2026-10-01 to 2026-10-12, 12 days
+    ok = check_recap_line(facts, "12 days in a row, from October 1 to October 12.")
+    assert ok.passed, ok
+    wrong_day = check_recap_line(facts, "12 days in a row, from October 1 to October 14.")
+    assert not wrong_day.passed and wrong_day.numbers == ["14"]
