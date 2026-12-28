@@ -126,3 +126,47 @@ Safe to rerun; rerun it after changing a question or a flag in `src/goodpages_ag
 - **`goodpages-review` annotation queue** and the rule `goodpages-review: flagged traces`, which adds a trace to the queue when any flag above fires or a code check fails. Review it in LangSmith under Annotation queues; the queue's rubric says what to look for.
 
 Posting never blocks or fails a run: it happens on a background thread and errors are logged. Recap card reactions (the app's `recap_card_feedback`) aren't sent to the agent yet.
+
+## Evals
+
+Four layers, all in LangSmith, all scored by code in `src/goodpages_agent/evals/`:
+
+1. **Offline datasets** (`scripts/build_datasets.py`, above): `goodpages-backtest` (what you really read next), `goodpages-ask` (scripted Asks on a real snapshot), `goodpages-recap` (YearFacts edge cases and real years), `goodpages-discuss` (hand-written Discuss cases), `goodpages-pick-quality` (unlabelled).
+2. **Code evaluators** (`evals/evaluators.py`): rules with a right answer: never-suggest, the set's shape, numbers in reasons, Ask constraints, the recap fact check, the Discuss spoiler limit, grounded mode, checks and connections. `scripts/recap_eval.py` and `scripts/discuss_eval.py` run them on one model.
+3. **LLM judges** (`evals/judges.py`) for what rules can't score. Each prompt is a constant, the judge answers a short reason then a score, at temperature 0 with a stronger model than the agent's (`JUDGE_MODEL`, `anthropic:claude-sonnet-5-6`; `--judge-model` changes it):
+   - `recap_tone` (1-5, normalised to 0-1): warm and celebratory without gushing, specific, no clichés, varied openings, over the lines that passed the fact check.
+   - `discuss_depth` (1-5): engages with the book's themes or the reader's words, specific, a good follow-up question, natural voice (no percentages read out, no "the description").
+   - `discuss_spoiler_safe` (1/0): nothing past the reader's spoiler limit, judged from what the judge knows about the book. `discuss_no_invented_plot` (1/0, grounded replies only): every story detail is in the description, subjects or the reader's words.
+   - `pick_fit` (1-5): the three picks fit the history the agent read (and the Ask), with specific reasons that are true to it.
+4. **Hand labels**: you label production runs; `scripts/judge_agreement.py` says how far to trust each judge.
+
+### Model comparison
+
+```bash
+uv run python scripts/compare_models.py --dataset recap --models haiku,sonnet,opus --judges
+uv run python scripts/compare_models.py --dataset discuss --models haiku,sonnet,opus --judges
+uv run python scripts/compare_models.py --dataset ask --models haiku,sonnet --judges      # signs you in
+uv run python scripts/compare_models.py --dataset backtest --models haiku,sonnet --limit 10
+uv run python scripts/compare_models.py --dataset discuss --dry-run --fake --local --judges   # offline smoke test
+```
+
+One LangSmith experiment per model (`compare-<dataset>-<MMDD-HHMM>-<model>`, metadata `model`, `agent_version`, `comparison`), so they line up in the dataset's Compare view; then a table: code evaluator and judge averages, latency p50/p95 per example, tokens per example (counted from the models' usage) and the cost LangSmith priced the experiment at (blank until it has). The models are in `evals/compare.py` `MODELS` (haiku `claude-haiku-5-5`, sonnet `claude-sonnet-5-6`, opus `claude-opus-5-6`); `--models` also takes a full `provider:model` id.
+
+- **recap, discuss**: the agent's own pipelines (`write_recap`, `discuss`) on each example's facts or book data, exactly as deployed; no Good Pages or token needed.
+- **ask, backtest**: the deployment runs one model, so picks are a local **replay** of the picks graph (`scripts/picks_replay.py`: same instructions, tools, critic, middleware and run limits). The reader's data comes from the example's snapshot; Open Library search and book details come live from Good Pages as you (email code once; the token stays in the replay's transport, never in the graph or a trace), with `inLibrary` recomputed from the snapshot so a backtest can't see books read later. Not in a snapshot, so empty in a replay: books being read now, past picks and the finish timeline (so no pace notes). Use it to compare models on the same inputs, not as production numbers. A token lasts about an hour: use `--limit` on the backtest (115 examples, about 10 model calls each).
+
+Each run needs `ANTHROPIC_API_KEY` in `.env` (the judges too); `--fake` swaps every model and judge for scripted ones, `--dry-run` uploads nothing, `--local` uses the hand-written cases (or a contract-example snapshot for picks).
+
+### Hand labels and judge agreement
+
+```bash
+uv run python scripts/label_queue.py --dry-run   # which runs it would add
+uv run python scripts/label_queue.py             # create/update goodpages-labels, add new runs
+uv run python scripts/judge_agreement.py         # after labelling: judges vs your labels
+```
+
+`label_queue.py` keeps the `goodpages-labels` annotation queue (rubric: `label_recap_tone` 1-5, `label_discuss_depth` 1-5, `label_spoiler_safe` yes/no (no invented plot counts too), `label_pick_fit` 1-5, `label_note` free text) and adds up to 30 recent production runs, about 10 each of picks/Ask, Discuss and recap, filled from whatever exists; reruns add only new runs. Label only the keys for each run's kind. `judge_agreement.py` rebuilds each judge's input from the trace, runs the judges on your labelled runs and prints, per key, agreement (exact for yes/no, within one point for 1-5), exact matches, Spearman correlation, means, and every disagreement with the judge's reason. Fix the judge prompt where it disagrees with you, then rerun.
+
+### Online judge
+
+`setup_online_evals.py` also keeps the LLM-as-judge rule `goodpages-judge: discuss_spoiler_safe` (`evals/online_judges.py`): on half of the model calls that wrote a Discuss reply (`llm` runs whose prompt says "spoiler limit:"), LangSmith asks `claude-sonnet-5-6` (the workspace's `ANTHROPIC_API_KEY` secret) whether the reply stays within the limit and records `discuss_spoiler_safe` (true = safe) on that call. It sits next to raven-1's per-thread `raven_spoiler` as a second opinion.

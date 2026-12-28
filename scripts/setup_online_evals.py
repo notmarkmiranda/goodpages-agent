@@ -14,6 +14,10 @@ Creates or updates, on the goodpages-agent production environment:
    root run to the queue when any review flag fires (raven-1, code checks,
    reader feedback: see REVIEW_FLAGS). Updated in place when it exists.
 
+4. the LLM-as-judge rule ``goodpages-judge: discuss_spoiler_safe``
+   (goodpages_agent.evals.online_judges): half of the model calls that wrote
+   a Discuss reply, judged with the workspace's ANTHROPIC_API_KEY secret.
+
 Then reads the rule back to check LangSmith stored it as asked.
 
 Re-running is safe. Needs LANGSMITH_API_KEY (in this project's cloud sessions
@@ -32,7 +36,7 @@ from typing import Any
 import httpx
 import langsmith as ls
 
-from goodpages_agent.evals import online
+from goodpages_agent.evals import online, online_judges
 
 API = os.environ.get("LANGSMITH_ENDPOINT", "https://api.smith.langchain.com").rstrip("/")
 
@@ -132,6 +136,19 @@ def check_rule(rule_id: str) -> dict[str, Any]:
     return rule
 
 
+def ensure_online_judge(session_id: str, rules: list[dict[str, Any]]) -> str:
+    """The LLM-as-judge rule discuss_spoiler_safe (evals/online_judges.py), sampled."""
+    body = online_judges.rule_body(session_id)
+    current = next((r for r in rules if r["display_name"] == online_judges.RULE_NAME), None)
+    if current:
+        rest("PATCH", f"/api/v1/runs/rules/{current['id']}", json=body)
+        print(f"judge {online_judges.RULE_NAME}: updated ({current['id']})")
+        return current["id"]
+    created = rest("POST", "/api/v1/runs/rules", json=body)
+    print(f"judge {online_judges.RULE_NAME}: created ({created['id']})")
+    return created["id"]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--dry-run", action="store_true", help="print the plan, change nothing")
@@ -143,6 +160,11 @@ def main() -> int:
         print(f"queue: {online.REVIEW_QUEUE}")
         print(f"rule: {online.REVIEW_RULE}")
         print(f"filter: {online.RUN_FILTER}\ntrace filter: {online.review_trace_filter()}")
+        judge = online_judges.rule_body("<session>")
+        print(
+            f"judge: {judge['display_name']} on {judge['filter']}, "
+            f"sampling {judge['sampling_rate']}"
+        )
         return 0
 
     client = ls.Client()
@@ -152,6 +174,7 @@ def main() -> int:
     queue_id = ensure_queue(client)
     evaluator_id = ensure_evaluator(client, session_id, rules)
     rule_id = ensure_review_rule(session_id, queue_id, rules)
+    judge_rule_id = ensure_online_judge(session_id, rules)
     rule = check_rule(rule_id)
     print(f"rule checked: adds to {rule['add_to_annotation_queue_name']}")
     print(
@@ -161,6 +184,7 @@ def main() -> int:
                 "evaluator_id": evaluator_id,
                 "queue_id": queue_id,
                 "review_rule_id": rule_id,
+                "spoiler_judge_rule_id": judge_rule_id,
             },
             indent=2,
         )
