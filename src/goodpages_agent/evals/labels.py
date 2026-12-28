@@ -303,6 +303,24 @@ def picks_input_from_trace(
     return {"history": history, "ask": request.get("ask"), "picks": picks}
 
 
+# Kinds whose judge input (or label page view) needs the trace's model-call prompts.
+PROMPT_KINDS = frozenset({"discuss", "recap"})
+
+
+def judge_case(
+    kind: str, run_inputs: dict[str, Any], run_outputs: dict[str, Any], prompts: list[str]
+) -> dict[str, Any] | None:
+    """The judge's input for a run of ``kind``, rebuilt from the trace (``prompts``: the
+    human messages of its model calls, see ``llm_prompts``). None for other kinds."""
+    if kind == "recap":
+        return recap_input_from_trace(run_outputs)
+    if kind == "picks":
+        return picks_input_from_trace(run_inputs, run_outputs)
+    if kind == "discuss":
+        return discuss_input_from_trace(run_inputs, run_outputs, prompts)
+    return None
+
+
 # --- Agreement -------------------------------------------------------------------------------
 
 

@@ -60,19 +60,18 @@ def human_labels(client, run_ids: list[str]) -> dict[str, dict[str, float]]:
     return out
 
 
+def trace_prompts(client, trace_id) -> list[str]:
+    """The human messages of every model call in a trace."""
+    prompts: list[str] = []
+    for llm in client.list_runs(trace_id=trace_id, run_type="llm"):
+        prompts += labels.llm_prompts(llm.inputs)
+    return prompts
+
+
 def judge_input(client, run) -> tuple[str, dict[str, Any] | None]:
     kind = labels.run_kind(run.inputs, run.outputs)
-    outputs = run.outputs or {}
-    if kind == "recap":
-        return kind, labels.recap_input_from_trace(outputs)
-    if kind == "picks":
-        return kind, labels.picks_input_from_trace(run.inputs or {}, outputs)
-    if kind == "discuss":
-        prompts = []
-        for llm in client.list_runs(trace_id=run.trace_id, run_type="llm"):
-            prompts += labels.llm_prompts(llm.inputs)
-        return kind, labels.discuss_input_from_trace(run.inputs or {}, outputs, prompts)
-    return kind, None
+    prompts = trace_prompts(client, run.trace_id) if kind == "discuss" else []
+    return kind, labels.judge_case(kind, run.inputs or {}, run.outputs or {}, prompts)
 
 
 async def judge_run(kind: str, case: dict[str, Any] | None, call: JudgeCall) -> dict[str, Any]:

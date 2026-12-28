@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Good Pages labels</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div class="title">Good Pages labels</div>
+  <div id="progress" class="progress">Loading…</div>
+  <span id="badge" class="badge"></span>
+  <span id="position" class="muted"></span>
+  <a id="trace" class="trace" target="_blank" rel="noopener noreferrer">Open trace</a>
+  <div class="nav">
+    <button id="prev" type="button" title="Previous (←)">←</button>
+    <button id="next" type="button" title="Next (→)">→</button>
+  </div>
+</header>
+<main>
+  <section class="panel" id="asked-panel">
+    <h2>What the reader asked or saw</h2>
+    <div id="asked"></div>
+  </section>
+  <section class="panel" id="produced-panel">
+    <h2>What the AI produced</h2>
+    <div id="produced"></div>
+  </section>
+  <section class="panel rate" id="rate-panel">
+    <h2>Your labels</h2>
+    <form id="form" autocomplete="off">
+      <div id="controls"></div>
+      <label class="note">Note <span class="muted">(N)</span>
+        <textarea id="note" rows="3" placeholder="Anything a judge should learn from this run"></textarea>
+      </label>
+      <div class="actions">
+        <button id="save" type="submit">Save and next <span class="muted">(Enter)</span></button>
+        <span id="status" class="status" aria-live="polite"></span>
+      </div>
+    </form>
+    <p class="keys muted">Keys: 1–5 score · S safe / X spoiler · N note · Enter save and next unlabelled · ← → previous / next</p>
+  </section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

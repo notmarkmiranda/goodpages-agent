@@ -188,6 +188,21 @@ uv run python scripts/judge_agreement.py         # after labelling: judges vs yo
 
 `label_queue.py` keeps the `goodpages-labels` annotation queue (rubric: `label_recap_tone` 1-5, `label_discuss_depth` 1-5, `label_spoiler_safe` yes/no (no invented plot counts too), `label_pick_fit` 1-5, `label_note` free text) and adds up to 30 recent production runs, about 10 each of picks/Ask, Discuss and recap, filled from whatever exists; reruns add only new runs. Label only the keys for each run's kind. `judge_agreement.py` rebuilds each judge's input from the trace, runs the judges on your labelled runs and prints, per key, agreement (exact for yes/no, within one point for 1-5), exact matches, Spearman correlation, means, and every disagreement with the judge's reason. Fix the judge prompt where it disagrees with you, then rerun.
 
+### The labelling page
+
+```bash
+uv run python scripts/label_server.py            # http://127.0.0.1:8765, opens your browser
+uv run python scripts/label_server.py --port 9000 --no-browser
+```
+
+A local page over the `goodpages-labels` queue (localhost only, needs `LANGSMITH_API_KEY` in `.env`), one run at a time, faster than LangSmith's queue view. The header shows progress ("8 of 21 labelled"), the kind (Picks, Ask, Discuss, Recap) and an "Open trace" link. Each run shows what the reader asked or saw and what the AI produced, rebuilt from the trace like `judge_agreement.py` does (`evals/label_page.py`):
+
+- **Picks / Ask**: the trigger, the Ask, the first line of the history the agent read and its newest books; then each pick's title, author, reason, pace note and a "from Up next" tag, and the Ask line.
+- **Discuss**: the book (title, author, year), spoiler limit, mode (opening, check-in, follow-up), the last saved messages and the reader's message; then the reply, questions and grounded / knowledge.
+- **Recap**: the year and key facts from the YearFacts the writer saw; then every card's line with passed / failed fact check, and the reader type.
+
+Keys: `1`-`5` set the score, `S` / `X` safe / spoils (Discuss), `N` the note (`Esc` leaves it, `Ctrl/Cmd+Enter` saves from it), `Enter` saves and goes to the next unlabelled run, `←` / `→` previous / next. Saving posts the queue rubric's keys (`label_pick_fit`, `label_discuss_depth` + `label_spoiler_safe`, `label_recap_tone`, `label_note`) on the run with source `label-page`: an existing label for a key is updated (also ones made in LangSmith), a new one gets a deterministic id (uuid5 of run id and key), so changing a label never duplicates it. A run with all its scores is marked completed in the queue. Then run `judge_agreement.py` as above.
+
 ### Online judge
 
 `setup_online_evals.py` also keeps the LLM-as-judge rule `goodpages-judge: discuss_spoiler_safe` (`evals/online_judges.py`): on half of the model calls that wrote a Discuss reply (`llm` runs whose prompt says "spoiler limit:"), LangSmith asks `claude-sonnet-5-6` (the workspace's `ANTHROPIC_API_KEY` secret) whether the reply stays within the limit and records `discuss_spoiler_safe` (true = safe) on that call. It sits next to raven-1's per-thread `raven_spoiler` as a second opinion.

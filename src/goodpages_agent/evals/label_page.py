@@ -1,0 +1,371 @@
+"""The local labeling page (scripts/label_server.py). Pure: no LangSmith calls here.
+
+Builds what the page shows for one queued run (what the reader asked or saw, what
+the AI produced) from the run's inputs, outputs and its model calls' prompts,
+reusing the trace rebuilding in ``labels`` that scripts/judge_agreement.py uses;
+reads Mark's existing labels from feedback rows; and turns a saved form into
+feedback writes (update the existing label for a key, else create one with a
+deterministic id) using the queue rubric's keys.
+"""
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any
+
+from goodpages_agent.domain.feedback import feedback_id
+from goodpages_agent.evals import labels
+
+SOURCE = "label-page"
+MAX_NOTE_CHARS = 2000
+SCALE_KEYS = frozenset({"label_recap_tone", "label_discuss_depth", "label_pick_fit"})
+YES_NO_KEYS = frozenset({"label_spoiler_safe"})
+ALL_KEYS = [*labels.LABEL_JUDGES, labels.NOTE_KEY]
+
+MONTHS = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+]
+
+
+def keys_for(kind: str) -> list[str]:
+    """The label keys for a run's kind (the note always applies to a labelable kind)."""
+    scored = labels.LABELS_FOR_KIND.get(kind)
+    return [*scored, labels.NOTE_KEY] if scored else []
+
+
+def label_feedback_id(run_id: str, key: str) -> str:
+    """The page's own feedback id for a label: uuid5 of run id and key."""
+    return feedback_id(str(run_id), key, SOURCE)
+
+
+def badge(kind: str, request: dict[str, Any] | None) -> str:
+    if kind == "picks":
+        return "Ask" if (request or {}).get("ask") else "Picks"
+    return {"discuss": "Discuss", "recap": "Recap"}.get(kind, "Other")
+
+
+# --- What the reader asked or saw, and what the AI produced -------------------------------
+
+
+def _str(value: Any) -> str | None:
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def history_summary(history_text: str, limit: int = 6) -> dict[str, Any]:
+    """The first line of the get_reading_history tool message and its newest books."""
+    if not history_text or history_text.startswith("(the run didn't"):
+        return {"summary": "The run didn't read the history.", "recent": []}
+    first = history_text.strip().splitlines()[0]
+    rows = labels.data_blocks(history_text).get("reading history")
+    recent = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or not _str(row.get("title")):
+            continue
+        recent.append(
+            {
+                "title": row["title"],
+                "author": _str(row.get("author")),
+                "status": _str(row.get("status")),
+                "rating": _str(row.get("rating")),
+            }
+        )
+        if len(recent) >= limit:
+            break
+    return {"summary": first, "recent": recent}
+
+
+def picks_view(run_inputs: dict[str, Any], run_outputs: dict[str, Any]) -> dict[str, Any]:
+    case = labels.picks_input_from_trace(run_inputs, run_outputs) or {}
+    request = labels.request_of(run_inputs) or {}
+    response = run_outputs.get("structured_response") or {}
+    return {
+        "asked": {
+            "trigger": _str(request.get("trigger")),
+            "ask": _str(case.get("ask")),
+            "history": history_summary(case.get("history") or ""),
+        },
+        "produced": {
+            "picks": [
+                {
+                    "position": p.get("position"),
+                    "title": _str(p.get("title")) or "(no title)",
+                    "author": _str(p.get("author")),
+                    "reason": _str(p.get("reason")),
+                    "paceNote": _str(p.get("paceNote")),
+                    "fromUpNext": bool(p.get("fromUpNext")),
+                }
+                for p in case.get("picks") or []
+                if isinstance(p, dict)
+            ],
+            "message": _str(response.get("message")),
+        },
+    }
+
+
+def discuss_view(
+    run_inputs: dict[str, Any], run_outputs: dict[str, Any], prompts: list[str]
+) -> dict[str, Any]:
+    case = labels.discuss_input_from_trace(run_inputs, run_outputs, prompts) or {}
+    response = run_outputs.get("structured_response") or {}
+    book = case.get("book") or {}
+    history = [
+        {"role": _str(m.get("role")) or "?", "text": _str(m.get("text")) or ""}
+        for m in (case.get("history") or [])[-4:]
+        if isinstance(m, dict)
+    ]
+    return {
+        "asked": {
+            "title": _str(book.get("title")) or "(unknown)",
+            "author": _str(book.get("author")),
+            "firstPublishYear": book.get("firstPublishYear"),
+            "limit": case.get("limit", 0),
+            "mode": case.get("mode") or "opening",
+            "message": _str(case.get("message")),
+            "history": history,
+        },
+        "produced": {
+            "reply": case.get("reply") or "",
+            "questions": [q for q in case.get("questions") or [] if isinstance(q, str)],
+            "grounded": bool(case.get("grounded")),
+            "knowledge": _str(response.get("knowledge")),
+        },
+    }
+
+
+def year_facts(prompts: list[str]) -> dict[str, Any] | None:
+    """The YearFacts the recap writer saw (its prompt's DATA block), if traced."""
+    for prompt in reversed(prompts):
+        facts = labels.data_blocks(prompt).get("YearFacts")
+        if isinstance(facts, dict):
+            return facts
+    return None
+
+
+def key_facts(facts: dict[str, Any] | None) -> list[list[str]]:
+    """A few [label, text] facts for the page, skipping what's missing."""
+    if not facts:
+        return []
+    out: list[list[str]] = []
+
+    def num(v: Any) -> str:
+        return f"{v:,}" if isinstance(v, int) else str(v)
+
+    if isinstance(facts.get("booksFinished"), int):
+        pages = facts.get("finishedPages")
+        text = f"{num(facts['booksFinished'])} books"
+        out.append(["Finished", text + (f", {num(pages)} pages" if pages else "")])
+    if facts.get("daysLogged"):
+        out.append(["Days logged", num(facts["daysLogged"])])
+    month = facts.get("busiestMonth") or {}
+    if isinstance(month.get("month"), int) and 1 <= month["month"] <= 12:
+        out.append(
+            [
+                "Busiest month",
+                f"{MONTHS[month['month'] - 1]} ({num(month.get('loggedPages', 0))} pages logged)",
+            ]
+        )
+    streak = facts.get("longestStreak") or {}
+    if streak.get("days"):
+        out.append(
+            [
+                "Longest streak",
+                f"{streak['days']} days ({streak.get('from')} to {streak.get('to')})",
+            ]
+        )
+    for key, label in (("favorite", "Favorite"), ("didNotLand", "Didn't land")):
+        book = facts.get(key) or {}
+        if _str(book.get("title")):
+            author = _str(book.get("author"))
+            out.append([label, book["title"] + (f" by {author}" if author else "")])
+    top_author = facts.get("topAuthor") or {}
+    if _str(top_author.get("author")):
+        out.append(["Top author", top_author["author"]])
+    top_tag = facts.get("topTag") or {}
+    if _str(top_tag.get("tag")):
+        out.append(["Top tag", f"{top_tag['tag']} ({top_tag.get('books', '?')} books)"])
+    reader_type = facts.get("readerType") or {}
+    if _str(reader_type.get("name")):
+        out.append(["Reader type", reader_type["name"]])
+    return out
+
+
+def recap_view(run_outputs: dict[str, Any], prompts: list[str]) -> dict[str, Any]:
+    response = run_outputs.get("structured_response") or {}
+    facts = year_facts(prompts)
+    cards = response.get("cards") or {}
+    order = [c for c in response.get("order") or [] if c in cards]
+    order += [c for c in cards if c not in order]
+    reader_type = response.get("readerType") or {}
+    return {
+        "asked": {"year": response.get("year"), "facts": key_facts(facts)},
+        "produced": {
+            "cards": [
+                {
+                    "card": card,
+                    "line": _str(cards[card].get("line")),
+                    "passed": bool(cards[card].get("passedFactCheck")),
+                }
+                for card in order
+                if isinstance(cards.get(card), dict)
+            ],
+            "readerType": {
+                "name": _str(reader_type.get("name")),
+                "description": _str(reader_type.get("description")),
+            },
+        },
+    }
+
+
+def run_view(
+    run_inputs: dict[str, Any] | None,
+    run_outputs: dict[str, Any] | None,
+    prompts: list[str],
+) -> dict[str, Any]:
+    """The page's view of one run: kind, badge, label keys, asked and produced."""
+    inputs, outputs = run_inputs or {}, run_outputs or {}
+    kind = labels.run_kind(inputs, outputs)
+    view: dict[str, Any] = {
+        "kind": kind,
+        "badge": badge(kind, labels.request_of(inputs)),
+        "keys": keys_for(kind),
+    }
+    if kind == "picks":
+        view |= picks_view(inputs, outputs)
+    elif kind == "discuss":
+        view |= discuss_view(inputs, outputs, prompts)
+    elif kind == "recap":
+        view |= recap_view(outputs, prompts)
+    else:
+        view |= {"asked": {}, "produced": {}}
+    return view
+
+
+# --- Existing labels, progress and saving ------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Label:
+    feedback_id: str
+    value: Any  # 1-5, "yes"/"no" or the note text
+    created_at: str = ""
+
+
+def ui_value(key: str, score: Any, value: Any, comment: Any) -> Any:
+    if key == labels.NOTE_KEY:
+        return value if isinstance(value, str) else (comment if isinstance(comment, str) else "")
+    raw = labels.label_value(key, {"score": score, "value": value})
+    if raw is None:
+        return None
+    if key in YES_NO_KEYS:
+        return "yes" if raw >= 0.5 else "no"
+    return int(round(raw))
+
+
+def current_labels(rows: Iterable[dict[str, Any]]) -> dict[str, dict[str, Label]]:
+    """run id -> {key: newest Label}. ``rows``: feedback as dicts with run_id, id, key,
+    score, value, comment, created_at (ISO text sorts by time)."""
+    out: dict[str, dict[str, Label]] = {}
+    for row in rows:
+        key = row.get("key")
+        if key not in ALL_KEYS:
+            continue
+        value = ui_value(key, row.get("score"), row.get("value"), row.get("comment"))
+        if value is None:
+            continue
+        label = Label(str(row["id"]), value, str(row.get("created_at") or ""))
+        per_run = out.setdefault(str(row["run_id"]), {})
+        if key not in per_run or label.created_at > per_run[key].created_at:
+            per_run[key] = label
+    return out
+
+
+def is_labelled(kind: str, have: dict[str, Label] | None) -> bool:
+    """Every scored key for the kind has a label (the note is optional)."""
+    needed = labels.LABELS_FOR_KIND.get(kind)
+    return bool(needed) and all(k in (have or {}) for k in needed)
+
+
+def progress(runs: Iterable[dict[str, Any]]) -> dict[str, int]:
+    """Labelled and total over the labelable runs (rows with kind and labelled)."""
+    usable = [r for r in runs if r.get("kind") in labels.LABELS_FOR_KIND]
+    return {"labelled": sum(bool(r.get("labelled")) for r in usable), "total": len(usable)}
+
+
+@dataclass(frozen=True)
+class Write:
+    key: str
+    feedback_id: str
+    update: bool  # True: update the existing feedback; False: create it with this id
+    score: float | None
+    value: str | None
+
+
+class LabelError(ValueError):
+    pass
+
+
+def parse_value(key: str, raw: Any) -> tuple[float | None, str | None] | None:
+    """(score, value) for a form value; None when the field is empty (nothing to save)."""
+    if raw is None:
+        return None
+    if key in SCALE_KEYS:
+        if isinstance(raw, bool) or not isinstance(raw, int | float) or raw != int(raw):
+            raise LabelError(f"{key} must be a whole number from 1 to 5")
+        if not 1 <= raw <= 5:
+            raise LabelError(f"{key} must be from 1 to 5")
+        return float(raw), None
+    if key in YES_NO_KEYS:
+        if raw not in ("yes", "no"):
+            raise LabelError(f"{key} must be yes or no")
+        return (1.0 if raw == "yes" else 0.0), raw
+    if key == labels.NOTE_KEY:
+        if not isinstance(raw, str):
+            raise LabelError("label_note must be text")
+        return None, raw.strip()[:MAX_NOTE_CHARS]
+    raise LabelError(f"unknown label key {key}")
+
+
+def label_writes(
+    run_id: str, kind: str, form: dict[str, Any], have: dict[str, Label] | None
+) -> list[Write]:
+    """The feedback writes for a saved form: only the kind's keys; unchanged values and
+    empty fields are skipped (an empty note clears an existing one, never creates one)."""
+    allowed = keys_for(kind)
+    if not allowed:
+        raise LabelError(f"runs of kind {kind} aren't labelled")
+    extra = set(form) - set(allowed)
+    if extra:
+        raise LabelError(f"not a key for {kind}: {', '.join(sorted(extra))}")
+    have = have or {}
+    writes = []
+    for key in allowed:
+        parsed = parse_value(key, form.get(key))
+        if parsed is None:
+            continue
+        score, value = parsed
+        existing = have.get(key)
+        shown = value if score is None or key in YES_NO_KEYS else int(score)
+        if existing is not None and existing.value == shown:
+            continue
+        if existing is None and key == labels.NOTE_KEY and not value:
+            continue
+        writes.append(
+            Write(
+                key,
+                existing.feedback_id if existing else label_feedback_id(run_id, key),
+                existing is not None,
+                score,
+                value,
+            )
+        )
+    return writes
