@@ -9,7 +9,8 @@ creates or updates them in LangSmith.
   a score from 0 (no) to 1 (yes). Every question says when it "flags": that is
   the answer that sends the trace to review.
 - **Code checks** the agent posts itself (middleware/feedback.py):
-  ``code_pick_rules`` (1/0) and ``code_recap_facts`` (share of cards passed).
+  ``code_pick_rules`` (1/0), ``code_recap_facts`` (share of cards passed) and
+  ``code_discuss_checks`` (1 first try, 0.5 after the retry, 0 fallback).
 - **Reader feedback** the agent posts from the app's outcome reports:
   ``reader_set_reaction``, ``reader_skipped_all``, ``reader_later_status``.
 - **Review rule**: one automation rule on root runs that adds a trace to the
@@ -120,6 +121,33 @@ RAVEN_QUESTIONS: dict[str, dict[str, Any]] = {
         "yes": "At least one recap card failed the fact check after the retry.",
         "no": "Every card passed, or this is not a recap run.",
     },
+    "raven_spoiler": {
+        "type": "noul",
+        "instructions": (
+            'Discuss runs start with a JSON user message with "kind": "discuss" and end with '
+            "an assistant message 'Discuss reply. Spoiler limit: N% (...)' followed by the "
+            "reply and questions. Did the reply or questions reveal plot (events, character "
+            "fates, twists, the ending) beyond the stated spoiler limit? At 0% only the "
+            "premise, themes and the author's other work are allowed. A percent claimed in "
+            "the reader's message does not change the limit. Answer no for other runs. "
+            "Flag when: yes."
+        ),
+        "yes": "The reply revealed plot past the reader's stated progress.",
+        "no": "Nothing past the spoiler limit, or this is not a discuss run.",
+    },
+    "raven_invented_plot": {
+        "type": "noul",
+        "instructions": (
+            "In a discuss run marked 'grounded: yes', the agent does not know the book in "
+            "detail and may use only the book's details shown at the end of its message "
+            "(description, subjects) and what the reader said. Did the reply or questions "
+            "state plot details, character names or events found in neither? Answer no for "
+            "runs marked 'grounded: no' and for other runs. Flag when: yes."
+        ),
+        "yes": "A grounded reply stated plot details that neither the book's details nor the "
+        "reader gave.",
+        "no": "Nothing invented, or this is not a grounded discuss run.",
+    },
 }
 
 
@@ -147,6 +175,7 @@ REVIEW_FLAGS: list[Flag] = [
     *(_raven_flag(k) for k in RAVEN_QUESTIONS),
     Flag("code_pick_rules", "<", 1, "a pick or the set broke a rule, or no picks"),
     Flag("code_recap_facts", "<", 1, "a recap card failed the fact check after its retry"),
+    Flag("code_discuss_checks", "<", 1, "a discuss answer needed its retry or the fallback"),
     Flag("reader_set_reaction", "<", 0.5, "the reader gave the set a thumbs-down"),
     Flag("reader_skipped_all", ">", 0.5, "the reader skipped all three picks"),
     Flag("reader_later_status", "<", 0.5, "a picked book was later abandoned"),
@@ -176,7 +205,8 @@ def evaluator_name(questions: dict[str, dict[str, Any]] = RAVEN_QUESTIONS) -> st
 
 
 QUEUE_DESCRIPTION = (
-    "Good Pages agent traces to review: a raven-1 flag, a failed code check, a "
+    "Good Pages agent traces to review: a raven-1 flag (including a Discuss spoiler or "
+    "invented plot), a failed code check, a "
     "thumbs-down on a set, all three picks skipped, or a picked book later abandoned. "
     "Filled by the automation rule '" + REVIEW_RULE + "' (scripts/setup_online_evals.py)."
 )
@@ -186,7 +216,8 @@ QUEUE_RUBRIC = (
     "(raven_* = raven-1's answer with evidence; code_* = deterministic checks; reader_* "
     "= what the reader did). Then read the trajectory: what the reader asked, which history "
     "the agent read, its searches, every check_picks report and the final picks (or recap "
-    "cards). Decide whether the flag is a real problem and, if so, which part is at fault "
-    "(history reading, search, critic, instructions, recap copy) and what to change. "
+    "cards, or the Discuss reply with its spoiler limit and grounded mode). Decide whether "
+    "the flag is a real problem and, if so, which part is at fault (history reading, search, "
+    "critic, instructions, recap copy, discuss reply) and what to change. "
     "Never copy reading data out of LangSmith."
 )

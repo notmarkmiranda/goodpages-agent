@@ -12,10 +12,12 @@ EXPECTED_KEYS = [
     "raven_frustration",
     "raven_injection",
     "raven_recap_critic",
+    "raven_spoiler",
+    "raven_invented_plot",
 ]
 
 
-def test_the_eight_questions_with_exact_keys() -> None:
+def test_the_ten_questions_with_exact_keys() -> None:
     assert list(online.RAVEN_QUESTIONS) == EXPECTED_KEYS
     assert len(online.RAVEN_QUESTIONS) <= 10  # raven-1's limit
 
@@ -36,7 +38,14 @@ def test_every_question_fits_raven_s_token_budget() -> None:
 
 def test_flags_follow_each_question_s_flag_rule() -> None:
     flags = {f.key: f for f in online.REVIEW_FLAGS}
-    flag_yes = {"raven_loop", "raven_frustration", "raven_injection", "raven_recap_critic"}
+    flag_yes = {
+        "raven_loop",
+        "raven_frustration",
+        "raven_injection",
+        "raven_recap_critic",
+        "raven_spoiler",
+        "raven_invented_plot",
+    }
     for key in EXPECTED_KEYS:
         assert (flags[key].op, flags[key].threshold) == (
             (">", 0.5) if key in flag_yes else ("<", 0.5)
@@ -47,6 +56,7 @@ def test_the_review_filter_covers_code_checks_and_reader_feedback() -> None:
     flags = {f.key: (f.op, f.threshold) for f in online.REVIEW_FLAGS}
     assert flags[fb.CODE_PICK_RULES] == ("<", 1)
     assert flags[fb.CODE_RECAP_FACTS] == ("<", 1)
+    assert flags[fb.CODE_DISCUSS_CHECKS] == ("<", 1)  # retry 0.5 and fallback 0 both flag
     assert flags[fb.READER_SET_REACTION] == ("<", 0.5)  # thumbs-down scores 0
     assert flags[fb.READER_SKIPPED_ALL] == (">", 0.5)
     assert flags[fb.READER_LATER_STATUS] == ("<", 0.5)  # abandoned scores 0
