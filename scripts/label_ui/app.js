@@ -69,12 +69,14 @@ function renderAsked(view) {
   if (view.kind === "picks") {
     box.append(dl([["Trigger", a.trigger], ["Ask", a.ask]]));
     const h = a.history || {};
+    const bookList = (books) => el("ul", {}, ...books.map((b) =>
+      el("li", { class: b.mentioned ? "mentioned" : "" }, text(b.title), b.author ? " by " + b.author : "",
+        b.status ? tag(b.status) : null, b.rating ? " " + b.rating : "",
+        b.mentioned ? tag("named in a reason", "yes") : null)));
     box.append(el("h3", {}, "History the agent read"), el("p", { class: "muted" }, text(h.summary)));
-    if ((h.recent || []).length) {
-      box.append(el("ul", {}, ...h.recent.map((b) =>
-        el("li", {}, text(b.title), b.author ? " by " + b.author : "",
-          b.status ? tag(b.status) : null, b.rating ? " " + b.rating : ""))));
-    }
+    if ((h.recent || []).length) box.append(bookList(h.recent));
+    if ((a.current || []).length) box.append(el("h3", {}, "Reading now"), bookList(a.current));
+    if ((a.upNext || []).length) box.append(el("h3", {}, "Up next shelf"), bookList(a.upNext));
   } else if (view.kind === "discuss") {
     box.append(dl([
       ["Book", a.title],

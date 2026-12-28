@@ -64,30 +64,61 @@ def _str(value: Any) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
-def history_summary(history_text: str, limit: int = 6) -> dict[str, Any]:
-    """The first line of the get_reading_history tool message and its newest books."""
+def _rows(text: str, label: str) -> list[dict[str, Any]]:
+    """The book rows of one DATA block ("reading history", "books being read now",
+    "up next") in a tool message, as the model saw them."""
+    rows = labels.data_blocks(text).get(label)
+    out = []
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and _str(row.get("title")):
+            out.append(
+                {
+                    "title": row["title"],
+                    "author": _str(row.get("author")),
+                    "status": _str(row.get("status")),
+                    "rating": _str(row.get("rating")),
+                }
+            )
+    return out
+
+
+def history_summary(history_text: str) -> dict[str, Any]:
+    """The first line of the get_reading_history tool message and EVERY book it listed
+    (Dec 28: showing only six hid the books the reasons named)."""
     if not history_text or history_text.startswith("(the run didn't"):
         return {"summary": "The run didn't read the history.", "recent": []}
     first = history_text.strip().splitlines()[0]
-    rows = labels.data_blocks(history_text).get("reading history")
-    recent = []
-    for row in rows if isinstance(rows, list) else []:
-        if not isinstance(row, dict) or not _str(row.get("title")):
-            continue
-        recent.append(
-            {
-                "title": row["title"],
-                "author": _str(row.get("author")),
-                "status": _str(row.get("status")),
-                "rating": _str(row.get("rating")),
-            }
-        )
-        if len(recent) >= limit:
-            break
-    return {"summary": first, "recent": recent}
+    return {"summary": first, "recent": _rows(history_text, "reading history")}
+
+
+def tool_text(run_outputs: dict[str, Any], name: str) -> str:
+    """The first tool message called ``name`` in the run, or ""."""
+    for m in run_outputs.get("messages") or []:
+        if isinstance(m, dict) and m.get("type") == "tool" and m.get("name") == name:
+            return labels.message_text(m)
+    return ""
+
+
+def mark_mentioned(books: list[dict[str, Any]], reasons: list[str]) -> list[dict[str, Any]]:
+    """Flags each book whose title (or its part before a colon) a pick's reason names."""
+    text = " ".join(reasons).lower()
+    for b in books:
+        title = b["title"].lower()
+        short = title.split(":")[0].strip()
+        b["mentioned"] = bool(text) and (title in text or (len(short) > 3 and short in text))
+    return books
 
 
 def picks_view(run_inputs: dict[str, Any], run_outputs: dict[str, Any]) -> dict[str, Any]:
+    view = _picks_view(run_inputs, run_outputs)
+    reasons = [p["reason"] or "" for p in view["produced"]["picks"]]
+    asked = view["asked"]
+    for books in (asked["history"]["recent"], asked["current"], asked["upNext"]):
+        mark_mentioned(books, reasons)
+    return view
+
+
+def _picks_view(run_inputs: dict[str, Any], run_outputs: dict[str, Any]) -> dict[str, Any]:
     case = labels.picks_input_from_trace(run_inputs, run_outputs) or {}
     request = labels.request_of(run_inputs) or {}
     response = run_outputs.get("structured_response") or {}
@@ -96,6 +127,8 @@ def picks_view(run_inputs: dict[str, Any], run_outputs: dict[str, Any]) -> dict[
             "trigger": _str(request.get("trigger")),
             "ask": _str(case.get("ask")),
             "history": history_summary(case.get("history") or ""),
+            "current": _rows(tool_text(run_outputs, "get_current_books"), "books being read now"),
+            "upNext": _rows(tool_text(run_outputs, "get_up_next"), "Up next shelf"),
         },
         "produced": {
             "picks": [

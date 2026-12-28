@@ -81,3 +81,5 @@ button { font: inherit; }
 .status.ok { color: var(--ok); }
 .status.err { color: var(--warn); }
 .keys { font-size: 12px; margin: 12px 0 0; }
+
+li.mentioned { font-weight: 600; }
