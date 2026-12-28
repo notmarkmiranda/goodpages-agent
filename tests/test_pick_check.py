@@ -46,6 +46,7 @@ BOOKS = {
         details("/works/OL17860744W", "Jonathan Strange & Mr Norrell", "Susanna Clarke", 782),
         details("/works/OL20893680W", "Piranesi", "Susanna Clarke", 272, in_library=True),
         details("/works/OL9W", "A Memory Called Empire", "Arkady Martine", 462),
+        details("/works/OL10W", "A Desolation Called Peace", "Arkady Martine", 496),
     ]
 }
 
@@ -188,3 +189,17 @@ def test_checked_picks_survive_the_round_trip_through_state(data) -> None:
     result = check_pick_set([NIGHT_CIRCUS, OCEAN, FROM_UP_NEXT], data, BOOKS)
     for c in result.picks:
         assert CheckedPick.from_state(c.to_state()) == c
+
+
+def test_a_later_book_by_an_author_waiting_on_up_next_is_sent_back(data) -> None:
+    """Found live (Dec 28): Morning Star was picked while Golden Son sat on Up next."""
+    sequel = DraftPick(
+        title="A Desolation Called Peace",
+        open_library_id="/works/OL10W",
+        reason="Like Piranesi, a strange world worth getting lost in.",
+    )
+    result = check_pick_set([NIGHT_CIRCUS, sequel, FROM_UP_NEXT], data, BOOKS)
+    assert any("A Memory Called Empire by Arkady Martine" in p for p in problems(result, 2))
+    # The Up next book itself is fine, and other authors are unaffected.
+    assert not any("series" in p for p in problems(result, 3))
+    assert not any("series" in p for p in problems(result, 1))

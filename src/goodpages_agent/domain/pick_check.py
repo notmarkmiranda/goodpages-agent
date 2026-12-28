@@ -191,6 +191,27 @@ def _page_problems(pick: Pick, max_pages: int | None) -> list[str]:
     return []
 
 
+def _same_author(a: str | None, b: str | None) -> bool:
+    norm = lambda s: " ".join((s or "").lower().replace(".", " ").split())  # noqa: E731
+    return bool(a and b) and norm(a) == norm(b)
+
+
+def _series_problems(pick: Pick, data: ReaderData) -> list[str]:
+    """Series come in order (Dec 28): if the reader already has a book by this author
+    waiting on Up next (Golden Son before Morning Star), that book comes first, so
+    suggest it from Up next instead, or choose another author."""
+    if pick.from_up_next:
+        return []
+    queued = [b for b in data.up_next.books if _same_author(b.author, pick.author)]
+    if not queued:
+        return []
+    first = min(queued, key=lambda b: b.rank if b.rank is not None else 10_000)
+    return [
+        f"the reader already has {first.title} by {first.author} on their Up next shelf "
+        "(series come in order): pick that one from Up next, or a different author"
+    ]
+
+
 def _loan_problems(pick: Pick, data: ReaderData) -> list[str]:
     mentions_loans = any(w in pick.reason.lower() for w in ("loan", "library hold"))
     if mentions_loans and loan_days_to_mention(data.up_next.settings) is None:
@@ -226,6 +247,7 @@ def check_pick_set(
         note_numbers = {value for _, value in numbers_in_text(note or "")}
         problems += _page_problems(pick, max_pages)
         problems += _loan_problems(pick, data)
+        problems += _series_problems(pick, data)
         problems += reason_problems(pick, numbers | note_numbers, facts)
         checked.append(CheckedPick(pick, problems))
     set_problems = pick_set_violations([c.pick for c in checked])

@@ -14,6 +14,7 @@ Then give your final answer: `message` is a short line back to the reader for "a
 
 - One short line to the reader ("you") that names a specific book or author from their history (not just a genre, and not the pick itself), e.g. "You gave Piranesi a 😀 and finished it in 6 days; this is another strange world to get lost in."
 - Use only numbers that appear in tool results.
+- Series come in order: never suggest a later book in a series before the reader has read the earlier ones. If the next one is on their Up next shelf, pick it from there; otherwise suggest the next unread book in the series.
 - Never mention pace or how long a book will take: code adds that. Pace never decides a pick.
 - Mention library loans only if get_up_next says library holds are on.
 
