@@ -14,6 +14,7 @@ from deepagents import create_deep_agent
 from fake_goodpages import DRAFTS, TOKEN, FakeGoodPages, example_outputs, night_circus
 from langchain.agents.middleware import ModelCallLimitMiddleware
 from langchain.agents.structured_output import ToolStrategy
+from langchain_core.language_models import BaseChatModel
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
@@ -203,3 +204,132 @@ def test_an_ask_code_cannot_parse_posts_no_ask_feedback(server, feedback_poster)
     )
     invoke(agent, ask("something cosy"), run_id=RUN_ID)
     assert "code_ask_constraints" not in {i.key for i in feedback_poster.items}
+
+
+# --- Progress steps (PicksProgressEvent on the "custom" stream mode) -----------
+
+
+def calls(*named, text=""):
+    """One model turn calling several tools at once, with a sentence before them
+    (the admin-only reasoning line instructions.md asks for)."""
+    return AIMessage(
+        text,
+        tool_calls=[{"name": n, "args": a, "id": i} for n, a, i in named],
+    )
+
+
+class WholeMessageModel(ScriptedModel):
+    """Answers each call with one whole message, even when streamed (the fake chat
+    model's own streaming drops tool calls from messages that also have text)."""
+
+    _stream = BaseChatModel._stream
+    _astream = BaseChatModel._astream
+
+
+def build_streaming_agent(*replies):
+    return create_deep_agent(
+        model=WholeMessageModel(messages=iter(replies)),
+        tools=[*READING_TOOLS, check_picks],
+        middleware=[PicksMiddleware()],
+        response_format=ToolStrategy(PicksAnswer),
+        context_schema=AgentContext,
+    )
+
+
+def stream(agent, content, modes):
+    async def go():
+        chunks = []
+        async for chunk in agent.astream(
+            {"messages": [{"role": "user", "content": content}]},
+            config={"metadata": {"run_id": "run-progress"}},
+            context=AgentContext(auth={"supabase_token": TOKEN}),
+            stream_mode=modes,
+        ):
+            chunks.append(chunk)
+        return chunks
+
+    return asyncio.run(go())
+
+
+def test_a_run_streams_history_search_check_done_in_order(server) -> None:
+    bad = [{**DRAFTS[0], "reason": "A strange and lovely circus."}, DRAFTS[1]]
+    agent = build_streaming_agent(
+        calls(
+            ("get_reading_history", {}, "h1"),
+            ("get_current_books", {}, "h2"),
+            ("get_up_next", {}, "h3"),
+            text="Reading your history to see what you loved.",
+        ),
+        calls(("get_pick_history", {}, "h4")),  # a later history read: no second step
+        calls(("search_books", {"query": "  circus   magic\nnovel "}, "s1"), text="Searching."),
+        calls(("check_picks", {"picks": bad}, "k1"), text="Checking these."),
+        calls(("check_picks", {"picks": DRAFTS}, "k2")),
+        call("PicksAnswer", {"message": None}, "a1"),
+    )
+    content = json.dumps({"kind": "picks", "trigger": "weekly", "outcomes": []})
+    chunks = stream(agent, content, ["custom", "values", "messages"])
+
+    custom = [data for mode, data in chunks if mode == "custom"]
+    assert [e["step"] for e in custom] == ["history", "search", "check", "check", "done"]
+    assert all(e["type"] == "picks_progress" and e["at"].endswith("Z") for e in custom)
+    history, search, first, second, done = custom
+    assert history["text"] == "Read your library: 1 book, most recently Piranesi 😀"
+    assert search["text"] == 'Searched Open Library: "circus magic novel"'
+    assert first["text"] == "Checked 2 picks: 1 passed, 1 sent back; needs 3 picks"
+    assert first["passed"] == 1
+    assert first["rejected"] == [
+        {
+            "title": "The Night Circus",  # from the book's real details
+            "reason": "The reason didn't name a book or author you've read",
+        }
+    ]
+    assert second["rejected"] == [] and second["passed"] == 2
+    assert done["text"] == "2 picks ready"
+
+    # The final answer arrives as the last "values" chunk's structured_response,
+    # unaffected by the sentences the model wrote before its tool calls.
+    final = [data for mode, data in chunks if mode == "values"][-1]
+    response = final["structured_response"]
+    assert [p["title"] for p in response["picks"]] == [
+        "The Night Circus",
+        "A Memory Called Empire",
+    ]
+    assert response["message"] is None
+
+    # The reasoning lines reach admins on the messages stream, from the model node.
+    said = [
+        msg.content
+        for mode, (msg, meta) in ((m, d) for m, d in chunks if m == "messages")
+        if meta.get("langgraph_node") == "model" and isinstance(msg.content, str) and msg.content
+    ]
+    assert "Reading your history to see what you loved." in said
+
+    assert find_tokens(json.dumps(custom)) == []
+    assert TOKEN not in json.dumps(custom)
+
+
+def test_without_the_reading_history_the_plain_history_line_comes_first(server) -> None:
+    agent = build_streaming_agent(
+        calls(("get_up_next", {}, "h1")),
+        calls(("search_books", {"query": "circus"}, "s1")),
+        calls(("search_books", {"query": "magic"}, "s2")),
+        call("PicksAnswer", {"message": None}, "a1"),
+    )
+    content = json.dumps({"kind": "picks", "trigger": "weekly", "outcomes": []})
+    custom = [d for m, d in stream(agent, content, ["custom"]) if m == "custom"]
+    assert [(e["step"], e["text"]) for e in custom] == [
+        ("history", "Read your library"),
+        ("search", 'Searched Open Library: "circus"'),
+        ("search", 'Searched Open Library: "magic"'),
+        ("done", "No picks this time"),
+    ]
+
+
+def test_progress_is_a_no_op_outside_a_stream(server) -> None:
+    """ainvoke (no custom stream) still works: writing progress never fails a run."""
+    agent = build_agent(
+        call("search_books", {"query": "circus"}, "s1"),
+        call("PicksAnswer", {"message": None}, "a1"),
+    )
+    out = invoke(agent, json.dumps({"kind": "picks", "trigger": "weekly", "outcomes": []}))
+    assert out["structured_response"]["picks"] == []

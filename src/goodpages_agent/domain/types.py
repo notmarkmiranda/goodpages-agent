@@ -353,3 +353,31 @@ class DiscussResponse(Model):
     knowledge: BookKnowledge
     grounded: bool
     spoiler_limit_percent: int | float  # 0 to 100; the agent sends whole numbers
+
+
+# --- Picks progress (agentApi.ts PicksProgressEvent, added Dec 28) ------------
+
+PicksProgressStep = Literal["history", "search", "check", "done"]
+
+
+class RejectedPick(Model):
+    """A pick the critic turned down, by its real title, with its first reason."""
+
+    title: str
+    reason: str
+
+
+class PicksProgressEvent(Model):
+    """One step a picks run streams on the LangGraph "custom" stream mode. Code
+    writes it from what the run did, never from the model's words. ``rejected``
+    and ``passed`` are for check steps only (left out on the wire otherwise)."""
+
+    type: Literal["picks_progress"] = "picks_progress"
+    step: PicksProgressStep
+    text: str
+    rejected: list[RejectedPick] | None = None
+    passed: int | None = None
+    at: str  # timestamptz
+
+    def wire(self) -> dict[str, Any]:
+        return self.model_dump(by_alias=True, exclude_none=True)

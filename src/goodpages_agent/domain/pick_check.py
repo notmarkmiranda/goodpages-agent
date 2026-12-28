@@ -79,12 +79,14 @@ class ReaderData:
 @dataclass(frozen=True)
 class CheckedPick:
     """A checked pick. ``ask_unmet`` are the Ask constraints it breaks (also in
-    ``problems``); ``ask_unknown`` the ones its data can't settle (notes, never problems)."""
+    ``problems``); ``ask_unknown`` the ones its data can't settle (notes, never problems).
+    ``found`` is False when no real book was found (the pick is only the model's draft)."""
 
     pick: Pick
     problems: list[str] = field(default_factory=list)
     ask_unmet: list[str] = field(default_factory=list)
     ask_unknown: list[str] = field(default_factory=list)
+    found: bool = True
 
     def to_state(self) -> dict[str, Any]:
         return {
@@ -220,6 +222,13 @@ def _resolve(
     return pick, [f"may not be suggested: {blocked}"] if blocked else []
 
 
+def _is_placeholder(draft: DraftPick, data: ReaderData, books: Mapping[str, BookDetails]) -> bool:
+    """True when _resolve could only fall back to the draft (no real book behind it)."""
+    if draft.up_next_book_id:
+        return data.up_next_book(draft.up_next_book_id) is None
+    return not draft.open_library_id or draft.open_library_id not in books
+
+
 def book_facts(
     draft: DraftPick, data: ReaderData, books: Mapping[str, BookDetails]
 ) -> BookFacts | None:
@@ -308,7 +317,8 @@ def check_pick_set(
         problems += _loan_problems(pick, data)
         problems += _series_problems(pick, data)
         problems += reason_problems(pick, numbers | note_numbers, facts)
-        checked.append(CheckedPick(pick, problems, ask_unmet, unknown(verdicts)))
+        found = not _is_placeholder(draft, data, books)
+        checked.append(CheckedPick(pick, problems, ask_unmet, unknown(verdicts), found))
     set_problems = pick_set_violations([c.pick for c in checked])
     if len(checked) < MAX_PICKS:
         set_problems.append(f"{len(checked)} picks; propose {MAX_PICKS}")

@@ -9,9 +9,11 @@ from datetime import UTC, datetime
 from langchain.tools import tool
 from managed_deepagents import ManagedToolRuntime
 
+from goodpages_agent.domain.progress import search_step
 from goodpages_agent.tools import views
 from tools.context import AgentContext
 from tools.goodpages import with_goodpages
+from tools.progress import emit, emit_history_once, now
 
 Runtime = ManagedToolRuntime[AgentContext]
 
@@ -23,7 +25,9 @@ async def get_reading_history(runtime: Runtime) -> str:
     """The reader's finished and abandoned books, recent first, with ratings and tags."""
 
     async def use(mcp):
-        return views.history_view(await mcp.get_reading_history())
+        history = await mcp.get_reading_history()
+        emit_history_once(runtime.state, history)
+        return views.history_view(history)
 
     return await with_goodpages(runtime, use)
 
@@ -78,6 +82,8 @@ async def search_books(query: str, runtime: Runtime) -> str:
 
     async def use(mcp):
         found = await mcp.search_candidates(query, limit=SEARCH_LIMIT)
+        emit_history_once(runtime.state, None)  # if the reading history wasn't read
+        emit(search_step(query, now()))
         return views.search_view(query, found.results)
 
     return await with_goodpages(runtime, use)

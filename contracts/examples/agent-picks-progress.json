@@ -1,0 +1,17 @@
+{
+	"type": "picks_progress",
+	"step": "check",
+	"text": "Checked 3 picks: 1 passed, 2 sent back",
+	"rejected": [
+		{
+			"title": "Mistborn",
+			"reason": "Ask said not by Brandon Sanderson"
+		},
+		{
+			"title": "The Name of the Wind",
+			"reason": "Ask said \"short\" (at most 300); this book has 662 pages"
+		}
+	],
+	"passed": 1,
+	"at": "2026-12-28T21:00:30Z"
+}

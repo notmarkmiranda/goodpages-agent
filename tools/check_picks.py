@@ -17,9 +17,11 @@ from managed_deepagents import ManagedToolRuntime
 from goodpages_agent.domain.ask import parse_ask
 from goodpages_agent.domain.pick_check import CheckResult, DraftPick, check_pick_set
 from goodpages_agent.domain.pick_rules import MAX_PICKS
+from goodpages_agent.domain.progress import check_step
 from goodpages_agent.tools.reader_data import fetch_books, fetch_reader_data
 from tools.context import AgentContext
 from tools.goodpages import with_goodpages
+from tools.progress import emit, emit_history_once, now
 from tools.run_request import latest_request
 
 CHECKED_PICKS = "checked_picks"
@@ -48,6 +50,8 @@ async def check_picks(
     outcome = await run_check(drafts, runtime)
     if isinstance(outcome, str):
         return outcome
+    emit_history_once(runtime.state, None)  # if the reading history wasn't read
+    emit(check_step(outcome, now()))
     return Command(
         update={
             CHECKED_PICKS: [c.to_state() for c in outcome.picks],

@@ -264,3 +264,12 @@ def test_a_later_book_by_an_author_waiting_on_up_next_is_sent_back(data) -> None
     # The Up next book itself is fine, and other authors are unaffected.
     assert not any("series" in p for p in problems(result, 3))
     assert not any("series" in p for p in problems(result, 1))
+
+
+def test_found_marks_picks_built_from_real_books(data) -> None:
+    unknown = DraftPick(title="Made Up", open_library_id="/works/OL0W", reason="Like Piranesi.")
+    bad_shelf = DraftPick(title="Shelf", up_next_book_id="nope", reason="Like Piranesi.")
+    result = check_pick_set([NIGHT_CIRCUS, unknown, bad_shelf], data, BOOKS)
+    assert [c.found for c in result.picks] == [True, False, False]
+    ok = check_pick_set([NIGHT_CIRCUS, OCEAN, FROM_UP_NEXT], data, BOOKS)
+    assert all(c.found for c in ok.picks)

@@ -28,6 +28,7 @@ NAMES=(
   agent-discuss-open-request
   agent-discuss-request
   agent-discuss-response
+  agent-picks-progress
 )
 for n in "${NAMES[@]}"; do
   curl -fsSL "${base}/${n}.json" -o "${dir}/${n}.json"

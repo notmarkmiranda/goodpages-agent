@@ -29,8 +29,10 @@ from goodpages_agent.domain.feedback import (
 )
 from goodpages_agent.domain.pick_check import CheckedPick
 from goodpages_agent.domain.picks_response import assemble_response
+from goodpages_agent.domain.progress import done_step
 from middleware.feedback import post_feedback
 from tools.check_picks import CHECKED_PICKS
+from tools.progress import emit, now
 from tools.run_request import latest_request
 
 
@@ -100,6 +102,7 @@ class PicksMiddleware(AgentMiddleware[PicksState]):
         response = build_response(state, trace_id)
         if response is None:
             return None
+        emit(done_step(len(response["picks"]), now()))
         checked = [CheckedPick.from_state(c) for c in state.get(CHECKED_PICKS) or []]
         request = latest_request(state.get("messages", []))
         ask = (

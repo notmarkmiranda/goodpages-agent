@@ -69,6 +69,27 @@ Code reads what it reliably can from the Ask (`src/goodpages_agent/domain/ask.py
 A broken constraint is a problem the model must fix ("Ask said "under 300 pages" (at most 299); this book has 412 pages"). Missing data (no page count, no subjects) is a note, not a problem: the pick can stay, but the model is told to prefer a book with known data. Anything else in the Ask (moods, "not that one") is left to the model. There is no model-based extractor: vague phrases are never guessed.
 4. **Answer** (code): the PicksResponse is built from the picks that passed, with the run id as the trace id.
 
+### Streamed progress (PicksProgressEvent)
+
+While a picks run works, code streams plain steps the app shows to every reader (`domain/progress.py` builds them, `tools/progress.py` writes them with LangGraph's `get_stream_writer()` on the **custom** stream mode). Each is a `PicksProgressEvent` (`{type: "picks_progress", step, text, rejected?, passed?, at}`, contract example `agent-picks-progress`):
+
+| Step | Written | Example text |
+| --- | --- | --- |
+| `history` | once per run, when `get_reading_history` returns (count and most recent finished book with its rating); if it was never read or was refused, the plain "Read your library" before the first search or check | `Read your library: 182 books, most recently Red Rising 😀` |
+| `search` | after each Open Library search that answered (query on one line, at most 80 characters) | `Searched Open Library: "short fantasy novella"` |
+| `check` | after each `check_picks` pass that could read Good Pages; `rejected` lists each pick sent back by its real title (a placeholder when no real book was found) with its first problem in plain words, `passed` how many passed | `Checked 3 picks: 1 passed, 2 sent back` |
+| `done` | when `PicksMiddleware` builds the PicksResponse | `3 picks ready` |
+
+Writing never fails a run (no stream context, or the caller didn't ask for custom: nothing happens). No step carries the token, a raw tool payload or the model's words. Recap and discuss runs write none.
+
+**What the app requests:** `client.runs.stream(threadId, assistantId, {input, context, streamMode: ['custom', 'messages-tuple', 'values']})` (the Agent Server streams only the modes a run was created with; mda's own runs use these same modes). Events arrive as:
+
+- `custom`: the PicksProgressEvents above, in order (`history`, then `search`/`check` as they happen, `done` last). Render titles and text as plain text.
+- `values`: the full state after each step. **The final PicksResponse is `structured_response` in the last `values` chunk** (unchanged: the same object `runs.wait` returns).
+- `messages-tuple` (SSE event `messages`, data `[chunk, metadata]`), admins only: the model's own words. `instructions.md` asks the model to write one short sentence (under 20 words) before each tool call saying what it's about to do and why. Show only AI message chunks with `metadata.langgraph_node === "model"` and only their text (skip tool-call argument deltas and tool messages, which carry raw, untrusted tool results). That text is never read by code: the critic checks only `check_picks` arguments and `PicksMiddleware` builds the response from the checked picks.
+
+Progress is written from the deployed graph's own tools node and middleware (mda serves the compiled deep agent as the graph), so it should arrive without `streamSubgraphs`; with `streamSubgraphs: true` the events come as `custom|<namespace>`, so match the event name by prefix to be safe.
+
 ## Recap test and eval
 
 ```bash
