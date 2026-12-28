@@ -1,0 +1,11 @@
+{
+	"kind": "discuss",
+	"bookId": "0b9d3a2e-1111-4c1a-9a00-000000000010",
+	"traceId": "1d2e3f40-3333-4c3c-9c00-000000000005",
+	"agentVersion": "discuss-v1",
+	"reply": "That distance seems deliberate: he reports like an envoy, not a friend. Has anyone in the story broken through it yet?",
+	"questions": [],
+	"knowledge": "well",
+	"grounded": false,
+	"spoilerLimitPercent": 42
+}

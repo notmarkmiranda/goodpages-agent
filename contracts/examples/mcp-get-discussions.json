@@ -1,0 +1,28 @@
+{
+	"discussions": [
+		{
+			"bookId": "0b9d3a2e-1111-4c1a-9a00-000000000010",
+			"title": "The Left Hand of Darkness",
+			"author": "Ursula K. Le Guin",
+			"updatedAt": "2026-12-28T20:15:00Z",
+			"messages": [
+				{
+					"role": "agent",
+					"text": "You're 42% in, so I'll keep to what's happened so far. A few questions to start:",
+					"at": "2026-12-28T20:14:00Z",
+					"questions": [
+						"What did you make of Genly Ai as a narrator so far?",
+						"How has the cold shaped the people you have met?",
+						"Which idea about gender has surprised you most?"
+					],
+					"traceId": "1d2e3f40-3333-4c3c-9c00-000000000004"
+				},
+				{
+					"role": "reader",
+					"text": "The narrator feels distant on purpose, I think.",
+					"at": "2026-12-28T20:15:00Z"
+				}
+			]
+		}
+	]
+}
