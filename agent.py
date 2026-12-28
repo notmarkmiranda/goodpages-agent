@@ -1,4 +1,4 @@
-"""The Good Pages agent (mda entry point): next-book picks and Your Year in Pages.
+"""The Good Pages agent (mda entry point): next-book picks, Your Year in Pages and Discuss.
 
 The app sends a PicksRequest (contract C4) as the user message and the
 reader's token in the run context. The model reads the reader's history,
@@ -8,13 +8,17 @@ PicksResponse from the checked picks. check_reader is the D1 token test.
 
 A RecapRequest (kind "recap") never reaches that loop: RecapMiddleware (code)
 reads the year's facts, makes one model call for the copy (one more to retry
-lines that fail the fact check) and returns the RecapResponse.
+lines that fail the fact check) and returns the RecapResponse. A
+DiscussRequest (kind "discuss") is answered the same way by DiscussMiddleware:
+the book and saved discussions, a knowledge self-report, one reply (one retry
+when the checks fail, else a code-built fallback), the DiscussResponse.
 """
 
 from langchain.agents.middleware import ModelCallLimitMiddleware, ToolCallLimitMiddleware
 from managed_deepagents import define_deep_agent
 
 from goodpages_agent.domain.picks_response import PicksAnswer
+from middleware.discuss import DiscussMiddleware
 from middleware.picks import PicksMiddleware
 from middleware.recap import RecapMiddleware
 from tools.check_picks import check_picks
@@ -35,6 +39,7 @@ agent = define_deep_agent(
     tools=[*READING_TOOLS, check_picks, check_reader],
     middleware=[
         RecapMiddleware(),  # first: a recap run ends here, before the picks loop
+        DiscussMiddleware(),  # likewise for a discuss run
         PicksMiddleware(),
         ModelCallLimitMiddleware(run_limit=MODEL_CALLS_PER_RUN, exit_behavior="end"),
         ToolCallLimitMiddleware(run_limit=TOOL_CALLS_PER_RUN),

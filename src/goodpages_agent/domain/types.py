@@ -279,3 +279,71 @@ class RecapResponse(Model):
     cards: dict[CardId, RecapCard]
     reader_type: ReaderTypeCopy | None
     order: list[CardId] | None
+
+
+# --- Discuss (added Dec 28, 2026) --------------------------------------------
+
+BookKnowledge = Literal["well", "some", "none"]
+
+
+class LibraryBookDetails(LibraryBook):
+    """get_library_book's book: the reader's copy, their progress and what Open
+    Library or Google Books knows (description and subjects are untrusted)."""
+
+    status: Literal["up_next", "reading", "finished", "abandoned"]
+    percent: float  # 0 before starting, 100 when finished
+    started_on: str | None
+    finished_on: str | None
+    first_publish_year: int | None
+    description: str | None
+    subjects: list[str]
+
+
+class LibraryBookResult(Model):
+    """get_library_book."""
+
+    book: LibraryBookDetails
+
+
+class DiscussMessage(Model):
+    """One message of a saved discussion. Reader text is untrusted."""
+
+    role: Literal["reader", "agent"]
+    text: str
+    at: str
+    questions: list[str] | None = None
+    trace_id: str | None = None
+
+
+class Discussion(Model):
+    book_id: str
+    title: str
+    author: str | None
+    updated_at: str
+    messages: list[DiscussMessage]  # oldest first
+
+
+class Discussions(Model):
+    """get_discussions: saved discussions, newest first."""
+
+    discussions: list[Discussion]
+
+
+class DiscussRequest(Model):
+    """A book club message about one book; ``message`` None opens the discussion."""
+
+    kind: Literal["discuss"]
+    book_id: str
+    message: str | None = None
+
+
+class DiscussResponse(Model):
+    kind: Literal["discuss"] = "discuss"
+    book_id: str
+    trace_id: str
+    agent_version: str
+    reply: str
+    questions: list[str]
+    knowledge: BookKnowledge
+    grounded: bool
+    spoiler_limit_percent: int | float  # 0 to 100; the agent sends whole numbers

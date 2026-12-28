@@ -63,6 +63,8 @@ def example_outputs(example) -> dict[str, Output]:
         "get_book",
         "get_year_facts",
         "get_pick_history",
+        "get_library_book",
+        "get_discussions",
     ]
     return {n: example("mcp-" + n.replace("_", "-")) for n in names}
 

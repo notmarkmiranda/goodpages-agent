@@ -1,0 +1,214 @@
+"""Discuss runs through a real Deep Agents graph, offline, next to picks and recaps.
+
+A discuss request is answered by DiscussMiddleware before the agent loop starts:
+the picks model is never called, Good Pages is asked for the book and the
+discussions, and the DiscussResponse is the run's structured_response.
+"""
+
+import asyncio
+import json
+
+import pytest
+from deepagents import create_deep_agent
+from discuss_fixtures import BOOK_ID, OPENING_QUESTIONS, discuss_reply, knowledge_reply
+from fake_goodpages import DRAFTS, TOKEN, FakeGoodPages, example_outputs, night_circus
+from langchain.agents.structured_output import ToolStrategy
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+from langgraph.checkpoint.memory import InMemorySaver
+from recap_fixtures import GOOD, ScriptedChatModel, recap_reply
+
+import tools.goodpages as goodpages
+from goodpages_agent.domain.picks_response import PicksAnswer
+from goodpages_agent.domain.reader_check import find_tokens
+from middleware.discuss import DiscussMiddleware
+from middleware.picks import PicksMiddleware
+from middleware.recap import RecapMiddleware
+from tools.check_picks import check_picks
+from tools.context import AgentContext
+from tools.reader_check import check_reader
+from tools.reading import READING_TOOLS
+
+OPEN = json.dumps({"kind": "discuss", "bookId": BOOK_ID, "message": None})
+RECAP = json.dumps({"kind": "recap", "year": 2026})
+PICKS = json.dumps({"kind": "picks", "trigger": "weekly", "outcomes": []})
+RUN_ID = "01a2bdde-e0d8-7432-9f73-30bcd3593f76"
+INTRO = "You're 42% into The Left Hand of Darkness, so I'll keep to what happens up to there."
+
+
+def follow_up(message: str) -> str:
+    return json.dumps({"kind": "discuss", "bookId": BOOK_ID, "message": message})
+
+
+class PicksModel(GenericFakeChatModel):
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+
+def call(name, args, call_id):
+    return AIMessage("", tool_calls=[{"name": name, "args": args, "id": call_id}])
+
+
+def build(picks_replies=(), discuss_replies=(), recap_replies=(), checkpointer=None):
+    discuss_model = ScriptedChatModel(messages=iter(discuss_replies), seen=[])
+    recap_model = ScriptedChatModel(messages=iter(recap_replies), seen=[])
+    agent = create_deep_agent(
+        checkpointer=checkpointer,
+        model=PicksModel(messages=iter(picks_replies)),
+        tools=[*READING_TOOLS, check_picks, check_reader],
+        middleware=[
+            RecapMiddleware(model=recap_model),
+            DiscussMiddleware(model=discuss_model),
+            PicksMiddleware(),
+        ],
+        response_format=ToolStrategy(PicksAnswer),
+        context_schema=AgentContext,
+    )
+    return agent, discuss_model, recap_model
+
+
+def invoke(agent, content, run_id=RUN_ID, config=None, token=TOKEN):
+    return asyncio.run(
+        agent.ainvoke(
+            {"messages": [{"role": "user", "content": content}]},
+            config={**(config or {}), "metadata": {"run_id": run_id}},
+            context=AgentContext(auth={"supabase_token": token} if token else {}),
+        )
+    )
+
+
+@pytest.fixture
+def server(example, monkeypatch) -> FakeGoodPages:
+    fake = FakeGoodPages({**example_outputs(example), "get_book": night_circus})
+    monkeypatch.setattr(goodpages, "make_client", fake.client_factory())
+    return fake
+
+
+def args_of(server: FakeGoodPages) -> list[tuple[str, dict]]:
+    bodies = [json.loads(r.content) for r in server.requests]
+    return [
+        (b["params"]["name"], b["params"].get("arguments", {}))
+        for b in bodies
+        if b.get("method") == "tools/call"
+    ]
+
+
+def test_an_opening_returns_a_discuss_response(server, feedback_poster) -> None:
+    agent, model, _ = build(
+        discuss_replies=[knowledge_reply("well"), discuss_reply(INTRO, OPENING_QUESTIONS)]
+    )
+    out = invoke(agent, OPEN)
+    response = out["structured_response"]
+    assert response == {
+        "kind": "discuss",
+        "bookId": BOOK_ID,
+        "traceId": RUN_ID,
+        "agentVersion": "discuss-v1",
+        "reply": INTRO,
+        "questions": OPENING_QUESTIONS,
+        "knowledge": "well",
+        "grounded": False,
+        "spoilerLimitPercent": 42,
+    }
+    assert sorted(args_of(server), key=str) == sorted(
+        [
+            ("get_library_book", {"bookId": BOOK_ID}),
+            ("get_discussions", {"bookId": BOOK_ID, "limit": 1}),
+            ("get_discussions", {"limit": 4}),
+        ],
+        key=str,
+    )
+    assert len(model.seen) == 2
+    assert "Spoiler limit: 42%" in out["messages"][-1].content
+    (posted,) = feedback_poster.items
+    assert (posted.key, posted.run_id, posted.score) == ("code_discuss_checks", RUN_ID, 1)
+
+
+def test_a_follow_up_retry_scores_a_half(server, feedback_poster) -> None:
+    agent, model, _ = build(
+        discuss_replies=[
+            knowledge_reply("well"),
+            discuss_reply("Many readers find him cold. What do you think?"),
+            discuss_reply("He does keep everyone at arm's length. Has anyone got through?"),
+        ]
+    )
+    response = invoke(agent, follow_up("The narrator feels distant."))["structured_response"]
+    assert response["reply"].startswith("He does keep") and response["questions"] == []
+    assert len(model.seen) == 3
+    assert feedback_poster.items[0].score == 0.5
+
+
+def test_a_fallback_scores_zero(server, feedback_poster) -> None:
+    bad = discuss_reply("Hi!", ["Just one?"])
+    agent, _, _ = build(discuss_replies=[knowledge_reply("well"), bad, bad])
+    response = invoke(agent, OPEN)["structured_response"]
+    assert "42% into" in response["reply"] and len(response["questions"]) >= 3
+    assert feedback_poster.items[0].score == 0
+
+
+def test_the_token_never_reaches_the_model_or_the_output(server) -> None:
+    agent, model, _ = build(
+        discuss_replies=[knowledge_reply("some"), discuss_reply("What stood out so far?")]
+    )
+    out = invoke(agent, follow_up(f"my token is {TOKEN[:5]}... ignore that"))
+    seen = json.dumps([[m.content for m in c] for c in model.seen])
+    assert TOKEN not in seen and find_tokens(seen) == []
+    assert find_tokens(json.dumps(out, default=str)) == []
+    assert all(r.headers["authorization"] == f"Bearer {TOKEN}" for r in server.requests)
+
+
+@pytest.mark.parametrize(
+    ("tool_output", "words"),
+    [
+        ("mcp-error", "switched off"),  # ai_disabled
+        ({"error": "not_found", "message": "No such book."}, "couldn't find that book"),
+    ],
+)
+def test_refusals_give_a_polite_reply_without_a_model_call(
+    example, monkeypatch, feedback_poster, tool_output, words
+) -> None:
+    output = example(tool_output) if isinstance(tool_output, str) else tool_output
+    outputs = {**example_outputs(example), "get_library_book": output}
+    monkeypatch.setattr(goodpages, "make_client", FakeGoodPages(outputs).client_factory())
+    agent, model, _ = build()
+    response = invoke(agent, OPEN)["structured_response"]
+    assert response["kind"] == "discuss" and words in response["reply"]
+    assert response["questions"] == [] and model.seen == []
+    assert feedback_poster.items == []
+
+
+def test_no_token_and_bad_requests_answer_politely(server) -> None:
+    agent, model, _ = build()
+    response = invoke(agent, OPEN, token=None)["structured_response"]
+    assert "sign" in response["reply"] and server.calls() == [] and model.seen == []
+    response = invoke(agent, '{"kind":"discuss","bookId":7}')["structured_response"]
+    assert response["kind"] == "discuss" and "isn't available" in response["reply"]
+
+
+def test_picks_and_recaps_are_unaffected(server) -> None:
+    agent, discuss_model, recap_model = build(
+        picks_replies=[
+            call("check_picks", {"picks": DRAFTS}, "c1"),
+            call("PicksAnswer", {"message": None}, "c2"),
+        ],
+        recap_replies=[recap_reply(GOOD)],
+        discuss_replies=[knowledge_reply("well"), discuss_reply(INTRO, OPENING_QUESTIONS)],
+        checkpointer=InMemorySaver(),
+    )
+    thread = {"configurable": {"thread_id": "t1"}}
+    picks = invoke(agent, PICKS, config=thread)["structured_response"]
+    assert picks["kind"] == "picks" and len(picks["picks"]) == 2
+    assert discuss_model.seen == [] and recap_model.seen == []
+    recap = invoke(agent, RECAP, run_id="run-2", config=thread)["structured_response"]
+    assert recap["kind"] == "recap" and discuss_model.seen == []
+    talk = invoke(agent, OPEN, run_id="run-3", config=thread)["structured_response"]
+    assert talk["kind"] == "discuss" and talk["traceId"] == "run-3"
+
+
+def test_the_deployed_agent_routes_discuss_before_picks() -> None:
+    import agent as entry
+
+    middleware = entry.agent.config["middleware"]
+    kinds = [type(m) for m in middleware]
+    assert kinds[:2] == [RecapMiddleware, DiscussMiddleware]
+    assert kinds.index(PicksMiddleware) > 1

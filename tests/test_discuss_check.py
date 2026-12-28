@@ -1,0 +1,85 @@
+"""The deterministic checks on a Discuss answer."""
+
+from discuss_fixtures import OPENING_QUESTIONS
+
+from goodpages_agent.domain.discuss import DiscussCopy
+from goodpages_agent.domain.discuss_check import (
+    answer_problems,
+    invented_name_problems,
+    other_readers_problems,
+    quote_problems,
+    shape_problems,
+    spoiler_word_problems,
+)
+
+SOURCES = [
+    "The Glass Orchard",
+    "Mira Okafor",
+    "A botanist inherits an orchard where the trees remember every visitor.",
+    "literary fiction",
+    "I loved how Okafor writes about Lagos.",  # the reader's own words
+]
+
+
+def copy(reply: str, questions: list[str] | None = None) -> DiscussCopy:
+    return DiscussCopy(reply=reply, questions=questions or [])
+
+
+def test_opening_needs_three_to_five_questions() -> None:
+    assert shape_problems(copy("Hi.", OPENING_QUESTIONS), opening=True) == []
+    assert "2 questions" in shape_problems(copy("Hi.", OPENING_QUESTIONS[:2]), opening=True)[0]
+    six = OPENING_QUESTIONS * 2
+    assert "6 questions" in shape_problems(copy("Hi.", six), opening=True)[0]
+    assert shape_problems(copy("Hi."), opening=False) == []
+    assert shape_problems(copy("Hi.", six), opening=False)
+
+
+def test_reply_length_and_question_form() -> None:
+    assert "words" in shape_problems(copy("word " * 151), opening=False)[0]
+    assert shape_problems(copy(""), opening=False) == ["the reply is empty"]
+    assert "ending in '?'" in shape_problems(copy("Hi.", ["Not a question."]), opening=False)[0]
+
+
+def test_long_quotes_fail_short_phrases_pass() -> None:
+    assert quote_problems(['She calls it "the shifter" now.']) == []
+    long = 'He writes "the king was pregnant and the snow fell all over the city that night".'
+    assert "quotation" in quote_problems([long])[0]
+
+
+def test_other_readers_are_never_mentioned() -> None:
+    assert other_readers_problems(["Many readers find the middle slow."])
+    assert other_readers_problems(["Readers often say it drags."])
+    assert other_readers_problems(["What did you think of the narrator?"]) == []
+
+
+def test_spoiler_words_for_a_book_not_started() -> None:
+    assert spoiler_word_problems(["It has a great twist."])
+    assert spoiler_word_problems(["Watch who dies first."])
+    assert spoiler_word_problems(["It turns out the envoy lied."])
+    assert spoiler_word_problems(["I won't spoil the ending, promise."]) == []
+    assert spoiler_word_problems(["What drew you to it?"]) == []
+
+
+def test_grounded_names_must_come_from_the_sources() -> None:
+    fine = "I don't know The Glass Orchard in detail, but Mira Okafor's botanist sounds great."
+    assert invented_name_problems([fine], SOURCES) == []
+    assert invented_name_problems(["You mentioned Lagos; how does it feel?"], SOURCES) == []
+    made_up = "I love how Captain Ilse Varga tends the trees."
+    problems = invented_name_problems([made_up], SOURCES)
+    assert problems and "Captain Ilse Varga" in problems[0]
+
+
+def test_a_lone_sentence_opener_is_not_a_name() -> None:
+    assert invented_name_problems(["Sounds lovely. Which part moved you?"], SOURCES) == []
+
+
+def test_answer_problems_applies_each_check_by_mode() -> None:
+    ok = copy("Have you met the botanist yet?")
+    assert answer_problems(ok, opening=False, limit=30, grounded=True, sources=SOURCES) == []
+    twist = copy("Wait for the twist with Captain Varga!")
+    known = answer_problems(twist, opening=False, limit=30, grounded=False, sources=SOURCES)
+    assert known == []  # mid-book, known book: names and plot words are raven-1's job
+    grounded = answer_problems(twist, opening=False, limit=30, grounded=True, sources=SOURCES)
+    assert len(grounded) == 1 and "Captain Varga" in grounded[0]
+    not_started = answer_problems(twist, opening=False, limit=0, grounded=True, sources=SOURCES)
+    assert len(not_started) == 2

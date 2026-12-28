@@ -29,6 +29,8 @@ CALLS = [
     ("get_book", {"open_library_id": "/works/OL17860744W"}, t.BookResult),
     ("get_year_facts", {"year": 2026}, t.YearFactsResult),
     ("get_pick_history", {}, t.PickHistory),
+    ("get_library_book", {"book_id": "b1"}, t.LibraryBookResult),
+    ("get_discussions", {"book_id": "b1", "limit": 1}, t.Discussions),
 ]
 
 
@@ -239,3 +241,19 @@ def test_parallel_calls_each_get_their_own_reply(example) -> None:
     results = asyncio.run(go())
     assert len(results) == 5
     assert all(r.settings.loan_days == 21 for r in results)
+
+
+def test_discuss_tools_send_contract_argument_names(example) -> None:
+    server = FakeServer(examples(example))
+
+    async def run():
+        mcp = client(server)
+        await mcp.get_library_book("b1")
+        await mcp.get_discussions(limit=4)
+
+    asyncio.run(run())
+    calls = [json.loads(r.content)["params"] for r in server.requests[2:]]
+    assert calls == [
+        {"name": "get_library_book", "arguments": {"bookId": "b1"}},
+        {"name": "get_discussions", "arguments": {"limit": 4}},
+    ]

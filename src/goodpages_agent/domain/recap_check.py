@@ -79,7 +79,7 @@ def _known_names(facts: YearFacts) -> set[str]:
     return {n for n in names if n}
 
 
-def _strip_names(text: str, names: set[str]) -> str:
+def strip_names(text: str, names: set[str]) -> str:
     """Blank out known names, longest first, as whole words."""
     for name in sorted(names, key=len, reverse=True):
         pattern = r"(?<!\w)" + re.escape(name) + r"(?!\w)"
@@ -87,7 +87,7 @@ def _strip_names(text: str, names: set[str]) -> str:
     return text
 
 
-def _capitalised_runs(text: str) -> list[str]:
+def capitalised_runs(text: str) -> list[str]:
     """Runs of capitalised words ("Mr Norrell"), skipping a lone sentence opener."""
     runs: list[str] = []
     run: list[str] = []
@@ -154,14 +154,14 @@ def check_recap_line(facts: YearFacts, line: str) -> FactCheck:
     titles = _titles(facts)
     # Numbers inside a known title ("1984") aren't claims about the year.
     bad_numbers = unsupported_numbers(
-        _strip_fact_dates(_strip_names(line, titles), facts), numbers_in_data(facts, _NOT_CLAIMS)
+        _strip_fact_dates(strip_names(line, titles), facts), numbers_in_data(facts, _NOT_CLAIMS)
     )
 
     lower_titles = {t.lower() for t in titles}
     quoted = [q.strip(" .,!?;:") for q in _QUOTED.findall(line)]
     bad_titles = [q for q in quoted if q.lower() not in lower_titles]
     unquoted = _QUOTED.sub("|", line)
-    bad_titles += _capitalised_runs(_strip_names(unquoted, _known_names(facts)))
+    bad_titles += capitalised_runs(strip_names(unquoted, _known_names(facts)))
 
     return FactCheck(
         passed=not bad_numbers and not bad_titles, numbers=bad_numbers, titles=bad_titles

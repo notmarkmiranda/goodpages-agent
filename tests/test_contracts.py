@@ -19,6 +19,8 @@ MCP_TOOLS = [
     "get-book",
     "get-year-facts",
     "get-pick-history",
+    "get-library-book",
+    "get-discussions",
 ]
 
 
@@ -45,3 +47,18 @@ def test_up_next_pick_is_last_and_single() -> None:
     assert flags.count(True) <= 1
     if True in flags:
         assert flags.index(True) == len(flags) - 1
+
+
+def test_discuss_examples_parse_as_domain_types() -> None:
+    from goodpages_agent.domain import types as t
+
+    open_request = t.DiscussRequest.model_validate(load("agent-discuss-open-request"))
+    assert open_request.message is None
+    request = t.DiscussRequest.model_validate(load("agent-discuss-request"))
+    assert request.book_id == open_request.book_id and request.message
+    response = t.DiscussResponse.model_validate(load("agent-discuss-response"))
+    assert response.model_dump(by_alias=True) == load("agent-discuss-response")
+    book = t.LibraryBookResult.model_validate(load("mcp-get-library-book")).book
+    assert book.status == "reading" and book.percent == 42
+    saved = t.Discussions.model_validate(load("mcp-get-discussions")).discussions
+    assert [m.role for m in saved[0].messages] == ["agent", "reader"]

@@ -183,3 +183,17 @@ def test_recap_facts_share() -> None:
 def test_recap_facts_skip_empty_recaps() -> None:
     assert recap_facts_feedback(RUN, {"cards": {}}) is None
     assert recap_facts_feedback("run-123", {"cards": {"intro": {"passedFactCheck": True}}}) is None
+
+
+def test_code_discuss_checks_scores_each_outcome() -> None:
+    from goodpages_agent.domain.feedback import CODE_DISCUSS_CHECKS, discuss_checks_feedback
+
+    run = "01a2bdde-e0d8-7432-9f73-30bcd3593f76"
+    first = discuss_checks_feedback(run, "first_try", [])
+    assert (first.key, first.score, first.comment) == (CODE_DISCUSS_CHECKS, 1, "first try")
+    assert discuss_checks_feedback(run, "after_retry", []).score == 0.5
+    fallback = discuss_checks_feedback(run, "fallback", ["the reply is empty"])
+    assert fallback.score == 0 and "the reply is empty" in fallback.comment
+    assert fallback.feedback_id == discuss_checks_feedback(run, "first_try", []).feedback_id
+    assert discuss_checks_feedback(run, None, []) is None  # Discuss wasn't available
+    assert discuss_checks_feedback("not-a-run", "first_try", []) is None

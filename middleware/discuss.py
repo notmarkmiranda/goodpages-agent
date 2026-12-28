@@ -1,0 +1,151 @@
+"""Discuss runs (book club conversations, contract C4): a fixed pipeline, not the agent loop.
+
+When the newest message is a DiscussRequest (``kind: "discuss"``), this
+middleware's before-agent hook does the whole run and jumps to the end, so the
+picks loop never starts:
+
+1. read the book (get_library_book: progress, description, subjects), this
+   book's saved discussion and a few recent discussions of other books
+   (get_discussions), as the reader: token from the run context, only in MCP
+   request headers (tools/goodpages.py);
+2. run goodpages_agent.domain.discuss_writer.discuss: the knowledge
+   self-report, the reply, the checks, one retry, the fallback;
+3. set the DiscussResponse as the run's ``structured_response``, with this
+   run's id as traceId.
+
+After the run, ``code_discuss_checks`` goes to LangSmith as feedback, in the
+background. AI off, no token, a book that isn't the reader's or a bad request
+give a polite DiscussResponse saying Discuss isn't available (no model call).
+"""
+
+import asyncio
+from dataclasses import dataclass
+from typing import Any
+
+from langchain.agents.middleware import AgentMiddleware, AgentState, hook_config
+from langchain.chat_models import init_chat_model
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+
+from goodpages_agent.domain.discuss import (
+    DiscussCopy,
+    DiscussRun,
+    KnowledgeReport,
+    Unavailable,
+    is_discuss_message,
+    parse_discuss_request,
+    request_book_id,
+    unavailable_response,
+)
+from goodpages_agent.domain.discuss_writer import Assess, Write, discuss
+from goodpages_agent.domain.feedback import discuss_checks_feedback
+from goodpages_agent.domain.types import Discussion, DiscussMessage, LibraryBookDetails
+from goodpages_agent.tools.mcp_client import AiDisabled, GoodPagesMcp, NotFound
+from goodpages_agent.tools.views import NO_TOKEN
+from middleware.feedback import post_feedback
+from middleware.picks import current_trace_id
+from tools.goodpages import with_goodpages
+from tools.run_request import latest_human_text
+
+DISCUSS_MODEL = "anthropic:claude-haiku-5-5"
+DISCUSS_MAX_TOKENS = 800
+OTHER_DISCUSSIONS = 4  # recent discussions read for connections (one may be this book)
+
+
+def structured_call(model: BaseChatModel, schema: type) -> Any:
+    """(system, prompt) -> ``schema``: one call to ``model`` with structured output."""
+    structured = model.with_structured_output(schema)
+
+    async def call(system: str, prompt: str):
+        return await structured.ainvoke([SystemMessage(system), HumanMessage(prompt)])
+
+    return call
+
+
+@dataclass
+class DiscussInputs:
+    book: LibraryBookDetails
+    history: list[DiscussMessage]
+    others: list[Discussion]
+
+
+async def fetch_inputs(mcp: GoodPagesMcp, book_id: str) -> DiscussInputs | Unavailable:
+    """The book and the discussions, in parallel; a refusal becomes its reason."""
+    await mcp.initialize()  # once, before the parallel calls share the session
+    try:
+        found, this_book, recent = await asyncio.gather(
+            mcp.get_library_book(book_id),
+            mcp.get_discussions(book_id=book_id, limit=1),
+            mcp.get_discussions(limit=OTHER_DISCUSSIONS),
+        )
+    except AiDisabled:
+        return "ai_disabled"
+    except NotFound:
+        return "not_found"
+    mine = next((d for d in this_book.discussions if d.book_id == book_id), None)
+    others = [d for d in recent.discussions if d.book_id != book_id]
+    return DiscussInputs(found.book, list(mine.messages) if mine else [], others)
+
+
+async def run_discuss(
+    text: str | None, runtime: Any, assess: Assess, write: Write, trace_id: str
+) -> DiscussRun:
+    """The answer to a discuss message: never raises on bad input or a refusal."""
+    request = parse_discuss_request(text)
+    if request is None:
+        response = unavailable_response("bad_request", request_book_id(text), trace_id)
+        return DiscussRun(response, None, [], 0, "Discuss: not a valid request.")
+
+    async def use(mcp: GoodPagesMcp):
+        return await fetch_inputs(mcp, request.book_id)
+
+    inputs = await with_goodpages(runtime, use)
+    if not isinstance(inputs, DiscussInputs):
+        reason: Unavailable
+        if inputs in ("ai_disabled", "not_found"):
+            reason = inputs
+        else:
+            reason = "signed_out" if inputs == NO_TOKEN else "unavailable"
+        response = unavailable_response(reason, request.book_id, trace_id)
+        return DiscussRun(response, None, [], 0, f"Discuss unavailable: {reason}.")
+    return await discuss(
+        inputs.book,
+        message=request.message,
+        history=inputs.history,
+        others=inputs.others,
+        assess=assess,
+        write=write,
+        trace_id=trace_id,
+    )
+
+
+class DiscussMiddleware(AgentMiddleware[AgentState]):
+    """Answers discuss requests with the Discuss pipeline; leaves every other run alone."""
+
+    def __init__(self, model: BaseChatModel | None = None) -> None:
+        super().__init__()
+        self._model = model
+
+    def model(self) -> BaseChatModel:
+        if self._model is None:  # made on first use, so building the graph needs no key
+            self._model = init_chat_model(DISCUSS_MODEL, max_tokens=DISCUSS_MAX_TOKENS)
+        return self._model
+
+    @hook_config(can_jump_to=["end"])
+    async def abefore_agent(self, state: AgentState, runtime: Any) -> dict[str, Any] | None:
+        text = latest_human_text(state.get("messages", []))
+        if not is_discuss_message(text):
+            return None
+        trace_id = current_trace_id()
+        model = self.model()
+        assess = structured_call(model, KnowledgeReport)
+        write = structured_call(model, DiscussCopy)
+        run = await run_discuss(text, runtime, assess, write, trace_id)
+        item = discuss_checks_feedback(trace_id, run.outcome, run.problems)
+        if item:
+            post_feedback([item])
+        return {
+            "structured_response": run.response.model_dump(by_alias=True),
+            "messages": [AIMessage(run.note)],
+            "jump_to": "end",
+        }

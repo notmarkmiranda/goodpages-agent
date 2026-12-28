@@ -7,8 +7,9 @@ sources:
   ``PicksRequest.outcomes`` (``PickOutcomeReport``, contract C4). Each becomes
   feedback on the run that made the pick (its ``traceId``).
 - **Code checks.** The deterministic checks, run on this run's own answer:
-  ``code_pick_rules`` (1/0) for picks and ``code_recap_facts`` (share of cards
-  that passed the fact check) for recaps.
+  ``code_pick_rules`` (1/0) for picks, ``code_recap_facts`` (share of cards
+  that passed the fact check) for recaps and ``code_discuss_checks`` (1 passed
+  first try, 0.5 after the retry, 0 fallback) for Discuss.
 
 Feedback ids are uuid5 of (run id, key, position or set), so the app sending
 the same report twice, or a run being retried, updates the same feedback
@@ -35,6 +36,7 @@ READER_SET_REACTION = "reader_set_reaction"
 READER_SKIPPED_ALL = "reader_skipped_all"
 CODE_PICK_RULES = "code_pick_rules"
 CODE_RECAP_FACTS = "code_recap_facts"
+CODE_DISCUSS_CHECKS = "code_discuss_checks"
 
 OUTCOME_SCORES: dict[str, float] = {
     "added": 1,
@@ -202,3 +204,18 @@ def recap_facts_feedback(run_id: str, response: Mapping[str, Any]) -> FeedbackIt
         f"; failed: {', '.join(failed)}" if failed else ""
     )
     return _item(run, CODE_RECAP_FACTS, "", round(passed / len(cards), 4), None, comment)
+
+
+DISCUSS_CHECK_SCORES: dict[str, float] = {"first_try": 1, "after_retry": 0.5, "fallback": 0}
+
+
+def discuss_checks_feedback(
+    run_id: str, outcome: str | None, problems: list[str]
+) -> FeedbackItem | None:
+    """``code_discuss_checks``: how the Discuss answer did on the code checks. None when
+    Discuss wasn't available (no model answer was checked)."""
+    run = as_run_id(run_id)
+    if run is None or outcome not in DISCUSS_CHECK_SCORES:
+        return None
+    comment = outcome.replace("_", " ") + (f": {'; '.join(problems)}" if problems else "")
+    return _item(run, CODE_DISCUSS_CHECKS, "", DISCUSS_CHECK_SCORES[outcome], None, comment[:2000])

@@ -20,7 +20,9 @@ import httpx
 from goodpages_agent.domain.types import (
     BookResult,
     CurrentBooks,
+    Discussions,
     FinishTimeline,
+    LibraryBookResult,
     Model,
     PickHistory,
     ReadingHistory,
@@ -133,7 +135,7 @@ def tool_output(result: dict[str, Any]) -> dict[str, Any]:
 
 
 class GoodPagesMcp:
-    """The eight read-only Good Pages tools, as the signed-in reader.
+    """The ten read-only Good Pages tools, as the signed-in reader.
 
     Use as ``async with GoodPagesMcp(token) as mcp: await mcp.get_up_next()``,
     or pass your own httpx.AsyncClient (tests use httpx.MockTransport).
@@ -223,7 +225,7 @@ class GoodPagesMcp:
     async def _call(self, output_type: type[T], name: str, **arguments: Any) -> T:
         return output_type.model_validate(await self.call_tool(name, arguments))
 
-    # The eight tools (inputs and outputs as in contract C2).
+    # The ten tools (inputs and outputs as in contract C2).
 
     async def get_reading_history(
         self, since: str | None = None, limit: int | None = None
@@ -252,3 +254,13 @@ class GoodPagesMcp:
 
     async def get_pick_history(self, days: int | None = None) -> PickHistory:
         return await self._call(PickHistory, "get_pick_history", days=days)
+
+    async def get_library_book(self, book_id: str) -> LibraryBookResult:
+        """One book in the reader's library, with their progress (Discuss)."""
+        return await self._call(LibraryBookResult, "get_library_book", bookId=book_id)
+
+    async def get_discussions(
+        self, book_id: str | None = None, limit: int | None = None
+    ) -> Discussions:
+        """Saved discussions, newest first: one book's in full, or recent ones trimmed."""
+        return await self._call(Discussions, "get_discussions", bookId=book_id, limit=limit)
