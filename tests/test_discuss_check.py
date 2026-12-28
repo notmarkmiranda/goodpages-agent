@@ -11,6 +11,7 @@ from goodpages_agent.domain.discuss_check import (
     quote_problems,
     shape_problems,
     spoiler_word_problems,
+    voice_problems,
 )
 
 SOURCES = [
@@ -103,3 +104,10 @@ def test_a_refusal_may_name_the_ending(reply) -> None:
 @pytest.mark.parametrize("reply", ["The ending is a betrayal.", "It ends with a wedding."])
 def test_describing_the_ending_before_starting_fails(reply) -> None:
     assert spoiler_word_problems([reply])
+
+
+def test_progress_as_a_percentage_is_sent_back() -> None:
+    """Found live (Dec 28): "Since you're at 0%, the story is all ahead of you"."""
+    assert voice_problems(["Since you're at 0%, the story is all ahead of you."])
+    assert voice_problems(["You're 42 percent in."])
+    assert not voice_problems(["You haven't started yet, so the story is all ahead of you."])

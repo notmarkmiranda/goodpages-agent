@@ -57,7 +57,10 @@ def run(b, writer, knowledge="well", message=None, history=(), others=()):
     return result, knower
 
 
-INTRO = "You're 42% into The Left Hand of Darkness, so I'll keep to what happens up to there."
+INTRO = (
+    "You're about halfway through The Left Hand of Darkness, so I'll keep to what happens up "
+    "to where you are."
+)
 
 
 def test_opening_returns_reply_questions_and_the_limit() -> None:

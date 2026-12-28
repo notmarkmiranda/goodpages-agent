@@ -147,6 +147,20 @@ def invented_name_problems(texts: Iterable[str], sources: Iterable[str | None]) 
     ]
 
 
+_PERCENT = re.compile(r"\b\d{1,3}\s?(%|percent\b)", re.I)
+
+
+def voice_problems(texts: Iterable[str]) -> list[str]:
+    """Progress said like a person ("about halfway"), never as a percentage (found live
+    Dec 28: "Since you're at 0%...")."""
+    if any(_PERCENT.search(t) for t in texts):
+        return [
+            "says the reader's progress as a percentage; say it in words "
+            '("you haven\'t started", "about halfway", "you\'ve finished")'
+        ]
+    return []
+
+
 def answer_problems(
     copy: DiscussCopy,
     *,
@@ -160,6 +174,7 @@ def answer_problems(
     problems = shape_problems(copy, opening)
     problems += quote_problems(texts)
     problems += other_readers_problems(texts)
+    problems += voice_problems(texts)
     if limit <= 0:
         problems += spoiler_word_problems(texts)
     if grounded:

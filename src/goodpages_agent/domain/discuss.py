@@ -107,6 +107,19 @@ def short_title(book: LibraryBookDetails) -> str:
     return title if len(title) <= 80 else title[:77].rstrip() + "..."
 
 
+def progress_words(limit: int) -> str:
+    """Progress the way a person says it ("about halfway through"), never a percentage."""
+    if limit < 15:
+        return "just getting started on"
+    if limit < 40:
+        return "a little way into"
+    if limit < 60:
+        return "about halfway through"
+    if limit < 85:
+        return "well into"
+    return "nearly done with"
+
+
 def limit_sentence(book: LibraryBookDetails, limit: int) -> str:
     """The spoiler limit in plain words, for the reader."""
     title = short_title(book)
@@ -117,7 +130,10 @@ def limit_sentence(book: LibraryBookDetails, limit: int) -> str:
                 "premise, themes to watch for and the author's other work."
             )
         case "reading":
-            return f"You're {limit}% into {title}, so I'll keep to what happens up to there."
+            return (
+                f"You're {progress_words(limit)} {title}, so I'll keep to what happens up "
+                "to where you are."
+            )
         case _:
             return f"You've finished {title}, so the whole book is fair game."
 

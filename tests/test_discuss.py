@@ -54,7 +54,8 @@ def test_spoiler_limit_comes_from_status_and_percent(changes, limit, stage) -> N
 
 def test_limit_sentence_names_the_limit_in_plain_words() -> None:
     assert "haven't started" in d.limit_sentence(NOT_STARTED, 0)
-    assert "42% into The Left Hand of Darkness" in d.limit_sentence(book(), 42)
+    assert "about halfway through The Left Hand of Darkness" in d.limit_sentence(book(), 42)
+    assert "%" not in d.limit_sentence(book(), 42)
     assert "whole book" in d.limit_sentence(FINISHED, 100)
 
 

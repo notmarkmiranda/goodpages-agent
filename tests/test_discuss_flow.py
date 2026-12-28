@@ -33,7 +33,10 @@ OPEN = json.dumps({"kind": "discuss", "bookId": BOOK_ID, "message": None})
 RECAP = json.dumps({"kind": "recap", "year": 2026})
 PICKS = json.dumps({"kind": "picks", "trigger": "weekly", "outcomes": []})
 RUN_ID = "01a2bdde-e0d8-7432-9f73-30bcd3593f76"
-INTRO = "You're 42% into The Left Hand of Darkness, so I'll keep to what happens up to there."
+INTRO = (
+    "You're about halfway through The Left Hand of Darkness, so I'll keep to what happens up "
+    "to where you are."
+)
 
 
 def follow_up(message: str) -> str:
@@ -142,7 +145,7 @@ def test_a_fallback_scores_zero(server, feedback_poster) -> None:
     bad = discuss_reply("Hi!", ["Just one?"])
     agent, _, _ = build(discuss_replies=[knowledge_reply("well"), bad, bad])
     response = invoke(agent, OPEN)["structured_response"]
-    assert "42% into" in response["reply"] and len(response["questions"]) >= 3
+    assert "about halfway through" in response["reply"] and len(response["questions"]) >= 3
     assert feedback_poster.items[0].score == 0
 
 
