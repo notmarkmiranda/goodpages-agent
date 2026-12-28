@@ -72,6 +72,9 @@ def queued_run_ids(client, queue_id: str) -> list[str]:
 
 
 def main() -> int:
+    from scripts.token_test import load_env
+
+    load_env()  # LANGSMITH_API_KEY and ANTHROPIC_API_KEY from .env
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--dry-run", action="store_true", help="show the plan, change nothing")
     parser.add_argument("--project", default=labels.PRODUCTION_PROJECT)

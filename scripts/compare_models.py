@@ -66,6 +66,21 @@ EXAMPLES = ROOT / "contracts" / "examples"
 # --- Evaluators ------------------------------------------------------------------------------
 
 
+# Sonnet 5.6 and Opus 5.6 can't use forced tool calling for structured output, so every
+# model in the comparison (and the judge) uses Anthropic's JSON-schema output instead.
+# Production keeps Haiku's tool-calling default; a model change there would switch too.
+STRUCTURED_METHOD = "json_schema"
+
+
+def _chat(model: str, **kwargs):
+    """A chat model with extended thinking off: newer models think by default, which
+    clashes with structured output (forced tool calling) and temperature 0. Production
+    runs Haiku without thinking, so this also keeps the comparison like for like."""
+    from langchain.chat_models import init_chat_model
+
+    return init_chat_model(model, thinking={"type": "disabled"}, **kwargs)
+
+
 def _with_seen(evaluator):
     """A pick evaluator fed the example's reference plus what the replay's tools answered."""
 
@@ -90,12 +105,10 @@ def code_evaluators(dataset: str) -> list:
 
 
 def real_judge(model: str = JUDGE_MODEL) -> JudgeCall:
-    from langchain.chat_models import init_chat_model
-
     from middleware.discuss import structured_call
 
-    chat = init_chat_model(model, temperature=JUDGE_TEMPERATURE, max_tokens=JUDGE_MAX_TOKENS)
-    return structured_call(chat, JudgeVerdict)
+    chat = _chat(model, temperature=JUDGE_TEMPERATURE, max_tokens=JUDGE_MAX_TOKENS)
+    return structured_call(chat, JudgeVerdict, STRUCTURED_METHOD)
 
 
 # --- Targets ---------------------------------------------------------------------------------
@@ -109,11 +122,12 @@ def make_target(dataset: str, model: str, fake: bool, catalogue=None):
 
         if fake:
             return recap_target(FakeWriter())
-        from langchain.chat_models import init_chat_model
 
         from middleware.recap import RECAP_MAX_TOKENS, chat_writer
 
-        return recap_target(chat_writer(init_chat_model(model, max_tokens=RECAP_MAX_TOKENS)))
+        return recap_target(
+            chat_writer(_chat(model, max_tokens=RECAP_MAX_TOKENS), STRUCTURED_METHOD)
+        )
     if dataset == "discuss":
         from goodpages_agent.domain.discuss import DiscussCopy, KnowledgeReport
         from scripts.discuss_eval import FakeAssess, FakeWriter
@@ -121,13 +135,13 @@ def make_target(dataset: str, model: str, fake: bool, catalogue=None):
 
         if fake:
             return discuss_target(FakeAssess(), FakeWriter())
-        from langchain.chat_models import init_chat_model
 
         from middleware.discuss import DISCUSS_MAX_TOKENS, structured_call
 
-        chat = init_chat_model(model, max_tokens=DISCUSS_MAX_TOKENS)
+        chat = _chat(model, max_tokens=DISCUSS_MAX_TOKENS)
         return discuss_target(
-            structured_call(chat, KnowledgeReport), structured_call(chat, DiscussCopy)
+            structured_call(chat, KnowledgeReport, STRUCTURED_METHOD),
+            structured_call(chat, DiscussCopy, STRUCTURED_METHOD),
         )
 
     from scripts.picks_replay import FakePicksModel, make_picks_target
@@ -136,9 +150,7 @@ def make_target(dataset: str, model: str, fake: bool, catalogue=None):
         return make_picks_target(FakePicksModel, catalogue)
 
     def make_model():
-        from langchain.chat_models import init_chat_model
-
-        return init_chat_model(model, max_tokens=4000)
+        return _chat(model, max_tokens=4000)
 
     return make_picks_target(make_model, catalogue)
 
@@ -365,6 +377,9 @@ async def compare_models(args: argparse.Namespace) -> list[compare.ModelSummary]
 
 
 def main() -> int:
+    from scripts.token_test import load_env
+
+    load_env()  # LANGSMITH_API_KEY and ANTHROPIC_API_KEY from .env, for every dataset
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dataset", choices=compare.DATASETS, required=True)
     parser.add_argument("--models", default=",".join(compare.MODELS), help="haiku,sonnet,opus")

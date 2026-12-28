@@ -100,6 +100,9 @@ async def agreement(client, call: JudgeCall) -> list[labels.KeyAgreement]:
 
 
 def main() -> int:
+    from scripts.token_test import load_env
+
+    load_env()  # LANGSMITH_API_KEY and ANTHROPIC_API_KEY from .env
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--fake", action="store_true", help="scripted judge, no Anthropic key")
     parser.add_argument("--judge-model", default=JUDGE_MODEL)

@@ -52,9 +52,14 @@ DISCUSS_MAX_TOKENS = 800
 OTHER_DISCUSSIONS = 4  # recent discussions read for connections (one may be this book)
 
 
-def structured_call(model: BaseChatModel, schema: type) -> Any:
-    """(system, prompt) -> ``schema``: one call to ``model`` with structured output."""
-    structured = model.with_structured_output(schema)
+def structured_call(model: BaseChatModel, schema: type, method: str | None = None) -> Any:
+    """(system, prompt) -> ``schema``: one call to ``model`` with structured output.
+    ``method`` (e.g. "json_schema") is for models that can't use forced tool calling."""
+    structured = (
+        model.with_structured_output(schema, method=method)
+        if method
+        else model.with_structured_output(schema)
+    )
 
     async def call(system: str, prompt: str):
         return await structured.ainvoke([SystemMessage(system), HumanMessage(prompt)])

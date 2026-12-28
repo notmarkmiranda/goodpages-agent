@@ -39,9 +39,14 @@ RECAP_MODEL = "anthropic:claude-haiku-5-5"
 RECAP_MAX_TOKENS = 1500
 
 
-def chat_writer(model: BaseChatModel) -> Write:
-    """``write`` for the pipeline: one call to ``model`` with RecapCopy as structured output."""
-    structured = model.with_structured_output(RecapCopy)
+def chat_writer(model: BaseChatModel, method: str | None = None) -> Write:
+    """``write`` for the pipeline: one call to ``model`` with RecapCopy as structured output.
+    ``method`` (e.g. "json_schema") is for models that can't use forced tool calling."""
+    structured = (
+        model.with_structured_output(RecapCopy, method=method)
+        if method
+        else model.with_structured_output(RecapCopy)
+    )
 
     async def write(system: str, prompt: str) -> RecapCopy:
         return await structured.ainvoke([SystemMessage(system), HumanMessage(prompt)])
