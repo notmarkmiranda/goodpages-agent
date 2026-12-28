@@ -12,6 +12,10 @@ loop (tools, subagents) never starts:
 3. set the RecapResponse as the run's ``structured_response``, with this run's
    id as traceId.
 
+After the run, ``code_recap_facts`` (the share of cards that passed the fact
+check) is posted to LangSmith as feedback, in the background
+(middleware/feedback.py).
+
 Picks requests (and anything else) pass straight through to the picks flow.
 The model sees only the system prompt and the YearFacts, wrapped as data.
 """
@@ -23,8 +27,10 @@ from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
+from goodpages_agent.domain.feedback import recap_facts_feedback
 from goodpages_agent.domain.recap_copy import RecapCopy, is_recap_message, parse_recap_request
 from goodpages_agent.domain.recap_writer import RecapRun, Write, empty_response, write_recap
+from middleware.feedback import post_feedback
 from middleware.picks import current_trace_id
 from tools.goodpages import with_goodpages
 from tools.run_request import latest_human_text
@@ -76,9 +82,12 @@ class RecapMiddleware(AgentMiddleware[AgentState]):
         text = latest_human_text(state.get("messages", []))
         if not is_recap_message(text):
             return None
-        run = await run_recap(text, runtime, self.writer(), current_trace_id())
+        trace_id = current_trace_id()
+        run = await run_recap(text, runtime, self.writer(), trace_id)
+        response = run.response.model_dump(by_alias=True)
+        post_feedback([recap_facts_feedback(trace_id, response)])
         return {
-            "structured_response": run.response.model_dump(by_alias=True),
+            "structured_response": response,
             "messages": [AIMessage(run.note)],
             "jump_to": "end",
         }

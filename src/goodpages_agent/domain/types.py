@@ -213,9 +213,9 @@ class Pick(Model):
 class PicksRequest(Model):
     """What the app sends: why picks are wanted, and (for Ask) what the reader typed.
 
-    ``outcomes`` are reports on earlier picks. They are posted to LangSmith as
-    feedback in a later step; until then they are accepted and not read, as
-    plain dicts so an unexpected shape never fails a run.
+    ``outcomes`` are reports on earlier picks, posted to LangSmith as feedback
+    (domain/feedback.py reads them). They stay plain dicts here so an
+    unexpected shape never fails a run.
     """
 
     kind: Literal["picks"]

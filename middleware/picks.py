@@ -5,6 +5,10 @@ After the run: build the response from the last check_picks result (only the
 picks that passed), with a new set id, this run's LangSmith trace id and,
 for Ask, the model's line back. It replaces the model's PicksAnswer as the
 run's ``structured_response``, which is what the app reads.
+
+Online feedback (middleware/feedback.py, in the background): before the run,
+the app's outcome reports on earlier picks go to LangSmith as feedback on the
+runs that made them; after it, ``code_pick_rules`` on this run.
 """
 
 from collections.abc import Mapping
@@ -15,8 +19,10 @@ from langchain.agents.middleware import AgentMiddleware, AgentState
 from langgraph.config import get_config
 from langsmith.run_helpers import get_current_run_tree
 
+from goodpages_agent.domain.feedback import outcome_feedback, pick_rules_feedback
 from goodpages_agent.domain.pick_check import CheckedPick
 from goodpages_agent.domain.picks_response import assemble_response
+from middleware.feedback import post_feedback
 from tools.check_picks import CHECKED_PICKS
 from tools.run_request import latest_request
 
@@ -77,8 +83,16 @@ class PicksMiddleware(AgentMiddleware[PicksState]):
     state_schema = PicksState
 
     async def abefore_agent(self, state: PicksState, runtime: Any) -> dict[str, Any]:
+        request = latest_request(state.get("messages", []))
+        if request is not None and request.outcomes:
+            post_feedback(outcome_feedback(request.outcomes))
         return {CHECKED_PICKS: []}
 
     async def aafter_agent(self, state: PicksState, runtime: Any) -> dict[str, Any] | None:
-        response = build_response(state, current_trace_id())
-        return {"structured_response": response} if response else None
+        trace_id = current_trace_id()
+        response = build_response(state, trace_id)
+        if response is None:
+            return None
+        checked = [CheckedPick.from_state(c) for c in state.get(CHECKED_PICKS) or []]
+        post_feedback([pick_rules_feedback(trace_id, response, checked)])
+        return {"structured_response": response}

@@ -158,3 +158,17 @@ def test_runtime_notices_are_never_the_request() -> None:
     notice = HumanMessage("<memory_update>...", additional_kwargs={"lc_source": "memory_update"})
     assert latest_human_text([HumanMessage(RECAP), notice]) == RECAP
     assert latest_request([HumanMessage(PICKS), notice]).trigger == "weekly"
+
+
+def test_a_recap_posts_code_recap_facts(server, feedback_poster) -> None:
+    run_id = "01a2bdde-e0d8-7432-9f73-30bcd3593f76"
+    agent, _ = build(recap_replies=[recap_reply(GOOD)])
+    invoke(agent, RECAP, run_id=run_id)
+    (posted,) = feedback_poster.items
+    assert (posted.key, posted.run_id, posted.score) == ("code_recap_facts", run_id, 1.0)
+
+
+def test_a_recap_without_cards_posts_nothing(server, feedback_poster) -> None:
+    agent, _ = build()
+    invoke(agent, RECAP, run_id="01a2bdde-e0d8-7432-9f73-30bcd3593f76", token=None)
+    assert feedback_poster.items == []

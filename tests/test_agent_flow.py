@@ -156,3 +156,28 @@ def test_the_deployed_agent_is_limited_and_answers_in_the_picks_shape() -> None:
     assert {"search_books", "check_picks"} <= names
     assert config["response_format"] is PicksAnswer
     assert "check_picks" in {t.name for t in config["tools"]}
+
+
+RUN_ID = "01a2bde1-5971-74b0-9ce0-e33d4930aa66"
+
+
+def test_a_run_posts_code_pick_rules_on_its_own_run(server, feedback_poster) -> None:
+    agent = build_agent(
+        call("check_picks", {"picks": DRAFTS}, "c1"),
+        call("PicksAnswer", {"message": None}, "c2"),
+    )
+    out = invoke(agent, ask("x"), run_id=RUN_ID)
+    assert out["structured_response"]["traceId"] == RUN_ID
+    (posted,) = feedback_poster.items
+    assert (posted.key, posted.run_id, posted.score) == ("code_pick_rules", RUN_ID, 1)
+
+
+def test_reported_outcomes_are_posted_on_the_runs_that_made_the_picks(
+    server, example, feedback_poster
+) -> None:
+    agent = build_agent(call("PicksAnswer", {"message": None}, "c1"))
+    invoke(agent, json.dumps(example("agent-picks-request")), run_id=RUN_ID)
+    keys = {(i.key, i.run_id) for i in feedback_poster.items}
+    reported = "1d2e3f40-3333-4c3c-9c00-000000000001"
+    assert ("reader_outcome", reported) in keys and ("reader_set_reaction", reported) in keys
+    assert ("code_pick_rules", RUN_ID) in keys  # no check ran: scored 0
