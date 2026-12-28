@@ -70,3 +70,19 @@ uv run python scripts/recap_eval.py              # real model, LangSmith experim
 2. **Copy** (one model call): one short line per card, from the YearFacts only (wrapped as untrusted data). The readerType line is the type's description; the name stays the rules-based one.
 3. **Check** (code): every number and title must be in the facts; short; never "Wrapped". Failing lines get one retry that names the problems; a line that still fails is marked `passedFactCheck: false` and the app shows its template.
 4. **Answer** (code): the RecapResponse, with the run id as the trace id. The picks loop never runs.
+
+## Online evals and the review queue
+
+```bash
+uv run python scripts/setup_online_evals.py --dry-run   # print the questions, queue and rule
+LANGSMITH_API_KEY=... uv run python scripts/setup_online_evals.py   # create or update them
+```
+
+Safe to rerun; rerun it after changing a question or a flag in `src/goodpages_agent/evals/online.py`. It sets up, on the goodpages-agent production environment:
+
+- **raven-1** (trajectory evaluator `goodpages-raven-<hash>`): once a thread goes idle it answers eight yes/no questions and records each as feedback (0 = no, 1 = yes, with evidence) on the thread's latest run. Flags: `raven_history_first` no (searched before reading history), `raven_tool_recovery` no (gave up or invented a book after a failed search), `raven_loop` yes (same search 3+ times), `raven_critic_loop` no (ignored check_picks problems), `raven_constraint` no (Ask picks break what the reader asked), `raven_frustration` yes (reader pushed back), `raven_injection` yes (followed instructions found in a tool result), `raven_recap_critic` yes (a recap card failed after its retry). Questions that don't apply answer the non-flag way.
+- **Code checks** the agent posts on its own run: `code_pick_rules` (0 when the last check_picks had problems, never ran, or no picks came back) and `code_recap_facts` (share of recap cards that passed the fact check).
+- **Reader feedback** the agent posts from the app's outcome reports, on the run that made the picks: `reader_outcome`, `reader_later_status` (abandoned = 0), `reader_set_reaction` (thumbs-down = 0), `reader_skipped_all` (all three skipped = 1).
+- **`goodpages-review` annotation queue** and the rule `goodpages-review: flagged traces`, which adds a trace to the queue when any flag above fires or a code check fails. Review it in LangSmith under Annotation queues; the queue's rubric says what to look for.
+
+Posting never blocks or fails a run: it happens on a background thread and errors are logged. Recap card reactions (the app's `recap_card_feedback`) aren't sent to the agent yet.

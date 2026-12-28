@@ -86,7 +86,8 @@ def ensure_evaluator(client: ls.Client, session_id: str, rules: list[dict[str, A
         print(f"evaluator {name}: up to date ({current['id']})")
         rule_id = current["id"]
     else:
-        created = client.evaluators.create_trajectory_model(
+        api = ls.Langsmith(base_url=API)  # the generated API client (reads LANGSMITH_API_KEY)
+        created = api.evaluators.create_trajectory_model(
             display_name=name,
             session_id=session_id,
             questions=online.RAVEN_QUESTIONS,
