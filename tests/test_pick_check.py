@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from goodpages_agent.domain.ask import parse_ask
 from goodpages_agent.domain.pick_check import (
     CheckedPick,
     DraftPick,
@@ -164,10 +165,70 @@ def test_reasons_may_not_use_the_pace_the_model_never_sees(data) -> None:
 
 
 def test_ask_page_limit(data) -> None:
-    result = check_pick_set([NIGHT_CIRCUS, OCEAN, FROM_UP_NEXT], data, BOOKS, max_pages=299)
-    assert problems(result, 1) == ["387 pages; the Ask allows at most 299"]
+    ask = parse_ask("something under 300 pages")
+    result = check_pick_set([NIGHT_CIRCUS, OCEAN, FROM_UP_NEXT], data, BOOKS, ask)
+    assert problems(result, 1) == [
+        'Ask said "under 300 pages" (at most 299); this book has 387 pages'
+    ]
     assert problems(result, 2) == []
-    assert problems(result, 3) == ["462 pages; the Ask allows at most 299"]
+    assert problems(result, 3) == [
+        'Ask said "under 300 pages" (at most 299); this book has 462 pages'
+    ]
+    assert result.picks[0].ask_unmet == problems(result, 1)
+    assert "Ask constraints checked: under 300 pages" in result.report()
+
+
+def test_unknown_ask_data_is_a_note_not_a_problem(data) -> None:
+    """No page count: the pick isn't rejected, the report says so softly."""
+    no_pages = {
+        **BOOKS,
+        "/works/OL2W": BOOKS["/works/OL2W"].model_copy(update={"pages": None}),
+    }
+    ask = parse_ask("something under 500 pages")
+    result = check_pick_set([NIGHT_CIRCUS, OCEAN, FROM_UP_NEXT], data, no_pages, ask)
+    assert problems(result, 2) == []
+    assert result.picks[1].ask_unknown == ['no page count to check the Ask\'s "under 500 pages"']
+    report = result.report()
+    assert report.startswith("PASS")
+    assert "Not blocking" in report and "- pick 2: no page count" in report
+
+
+def test_ask_genre_and_like_constraints_use_subjects_tags_and_the_reason(data) -> None:
+    with_subjects = {
+        **BOOKS,
+        "/works/OL16161669W": BOOKS["/works/OL16161669W"].model_copy(
+            update={"subjects": ["Fantasy fiction", "Circus"], "first_publish_year": 2011}
+        ),
+        "/works/OL2W": BOOKS["/works/OL2W"].model_copy(
+            update={"subjects": ["Fiction, fantasy, general"], "first_publish_year": 2013}
+        ),
+    }
+    ask = parse_ask("Anything but sci-fi, something like Piranesi, published after 2012")
+    result = check_pick_set([NIGHT_CIRCUS, OCEAN, FROM_UP_NEXT], data, with_subjects, ask)
+    assert problems(result, 1) == [
+        'Ask said "published after 2012" (first published 2013 or later); this book was first '
+        "published in 2011"
+    ]
+    assert problems(result, 2) == []  # not sci-fi, 2013 and the reason names Piranesi
+    # The Up next book is tagged science fiction, and its reason doesn't name Piranesi.
+    assert any("Ask said no sci-fi" in p for p in problems(result, 3))
+    assert any("the reason should name Piranesi" in p for p in problems(result, 3))
+    # Up next books have no publish year: unknown, not a problem.
+    assert any("no first publish year" in n for n in result.picks[2].ask_unknown)
+
+
+def test_like_x_by_the_same_author_is_sent_back(data) -> None:
+    jsmn = DraftPick(
+        title="Jonathan Strange",
+        open_library_id="/works/OL17860744W",
+        reason="Like Piranesi.",
+    )
+    ask = parse_ask("Something like Piranesi")
+    result = check_pick_set([NIGHT_CIRCUS, jsmn, FROM_UP_NEXT], data, BOOKS, ask)
+    assert any("Susanna Clarke also wrote Piranesi" in p for p in problems(result, 2))
+    same_ok = parse_ask("Something like Piranesi, by the same author is fine")
+    result = check_pick_set([NIGHT_CIRCUS, jsmn, FROM_UP_NEXT], data, BOOKS, same_ok)
+    assert not any("also wrote" in p for p in problems(result, 2))
 
 
 def test_loans_only_with_library_holds_on(data) -> None:

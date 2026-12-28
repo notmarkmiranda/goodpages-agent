@@ -181,3 +181,25 @@ def test_reported_outcomes_are_posted_on_the_runs_that_made_the_picks(
     reported = "1d2e3f40-3333-4c3c-9c00-000000000001"
     assert ("reader_outcome", reported) in keys and ("reader_set_reaction", reported) in keys
     assert ("code_pick_rules", RUN_ID) in keys  # no check ran: scored 0
+
+
+def test_an_ask_run_posts_code_ask_constraints(server, feedback_poster) -> None:
+    """Both drafts are over 300 pages: neither meets the Ask, so the score is 0."""
+    agent = build_agent(
+        call("check_picks", {"picks": DRAFTS}, "c1"),
+        call("PicksAnswer", {"message": "Short ones"}, "c2"),
+    )
+    invoke(agent, ask("something under 300 pages"), run_id=RUN_ID)
+    posted = {i.key: i for i in feedback_poster.items}
+    item = posted["code_ask_constraints"]
+    assert (item.run_id, item.score) == (RUN_ID, 0)
+    assert "0 of 2 picks meet the Ask (under 300 pages)" in item.comment
+
+
+def test_an_ask_code_cannot_parse_posts_no_ask_feedback(server, feedback_poster) -> None:
+    agent = build_agent(
+        call("check_picks", {"picks": DRAFTS}, "c1"),
+        call("PicksAnswer", {"message": None}, "c2"),
+    )
+    invoke(agent, ask("something cosy"), run_id=RUN_ID)
+    assert "code_ask_constraints" not in {i.key for i in feedback_poster.items}

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from goodpages_agent.domain.ask import max_pages_from_ask
+from goodpages_agent.domain.ask import max_pages_from_ask, parse_ask
 from goodpages_agent.domain.types import ReadingHistory, UpNext
 from goodpages_agent.evals import datasets as ds
 from goodpages_agent.evals import evaluators as ev
@@ -151,6 +151,16 @@ def test_ask_keys_are_unique_and_page_limits_match_the_parser():
         assert case["constraints"].get("maxPages") == max_pages_from_ask(case["ask"]), case["key"]
 
 
+def test_ask_cases_list_what_the_parser_reads():
+    """Every case's ``parsed`` is exactly what domain/ask.py reads from its Ask, and
+    the hand-written page limits agree with it."""
+    assert 21 < len(ASKS) <= 31
+    for case in ASKS:
+        parsed = parse_ask(case["ask"])
+        assert parsed.summary() == case["parsed"], case["key"]
+        assert case["constraints"].get("minPages") == parsed.min_pages, case["key"]
+
+
 def test_loan_constraints_follow_the_holds_setting():
     for case in ASKS:
         loan = case["constraints"].get("loan")
@@ -177,6 +187,9 @@ def test_ask_example_feeds_constraints_met_and_never_suggest(library):
     example = ds.ask_example(case, library, SETTINGS, "2026-12-23T12:00:00Z")
     long_pick = {"picks": [pick(1, "Huge", "Someone", pages=420)]}
     assert ev.constraints_met(long_pick, example["outputs"], example["inputs"])["score"] == 0
+    assert example["outputs"]["askConstraints"] == {"maxPages": 299}
+    met = ev.ask_constraints_met(long_pick, example["outputs"], example["inputs"])
+    assert met["score"] == 0
     owned = {"picks": [pick(1, "Book 30", "Author 30")]}
     assert ev.never_suggest_respected(owned, example["outputs"])["score"] == 0
 

@@ -107,6 +107,45 @@ def test_constraints_met(picks) -> None:
     check(ev.constraints_met(unknown, inputs={"ask": "under 500 pages"}), "constraints_met", 0)
 
 
+def test_ask_constraints_met(picks, reference) -> None:
+    key = "ask_constraints_met"
+    check(ev.ask_constraints_met(picks, reference, {"ask": "a cosy one"}), key, 1)
+    check(ev.ask_constraints_met(picks, reference, {"ask": "under 500 pages"}), key, 1)
+    result = ev.ask_constraints_met(picks, reference, {"ask": "under 400 pages"})
+    check(result, key, 0.5)  # 387 fits, 462 doesn't
+    assert "this book has 462 pages" in result["comment"]
+    # The Up next pick is tagged science fiction in the reader's library.
+    result = ev.ask_constraints_met(picks, reference, {"ask": "anything but sci-fi"})
+    check(result, key, 0.5)
+    assert "Ask said no sci-fi" in result["comment"]
+    # Unknown data counts as met: no page count, no subjects.
+    unknown = with_pick(picks, 0, pages=None)
+    check(ev.ask_constraints_met(unknown, reference, {"ask": "under 500 pages"}), key, 1)
+    # Attached Open Library details settle years and subjects.
+    details = {
+        "/works/OL16161669W": {
+            "openLibraryId": "/works/OL16161669W",
+            "title": "The Night Circus",
+            "author": "Erin Morgenstern",
+            "firstPublishYear": 2011,
+            "pages": 387,
+            "isbn": None,
+            "coverUrl": None,
+            "subjects": ["Fantasy fiction"],
+            "inLibrary": False,
+            "description": None,
+        }
+    }
+    with_details = {**picks, "bookDetails": details}
+    result = ev.ask_constraints_met(with_details, reference, {"ask": "published after 2015"})
+    check(result, key, 0.5)  # 2011 is too early; the Up next book's year is unknown
+    check(ev.ask_constraints_met(with_details, reference, {"ask": "a fantasy"}), key, 1)
+    # "Like X": the pick isn't X, and its reason names X.
+    result = ev.ask_constraints_met(picks, reference, {"ask": "something like Piranesi"})
+    check(result, key, 0.5)  # the Up next pick's reason doesn't name Piranesi
+    check(ev.ask_constraints_met({"picks": []}, reference, {"ask": "under 300 pages"}), key, 0)
+
+
 def test_recap_facts_check(example) -> None:
     recap = example("agent-recap-response")
     reference = {"facts": example("year-facts")}
@@ -134,5 +173,6 @@ def test_recap_cards_shown(example) -> None:
 
 
 def test_evaluator_lists() -> None:
-    assert len(ev.PICK_EVALUATORS) == 6
+    assert len(ev.PICK_EVALUATORS) == 7
+    assert ev.ask_constraints_met in ev.PICK_EVALUATORS
     assert ev.RECAP_EVALUATORS == [ev.recap_facts_check, ev.recap_cards_shown]

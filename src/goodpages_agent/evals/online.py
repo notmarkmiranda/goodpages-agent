@@ -10,7 +10,8 @@ creates or updates them in LangSmith.
   the answer that sends the trace to review.
 - **Code checks** the agent posts itself (middleware/feedback.py):
   ``code_pick_rules`` (1/0), ``code_recap_facts`` (share of cards passed) and
-  ``code_discuss_checks`` (1 first try, 0.5 after the retry, 0 fallback).
+  ``code_discuss_checks`` (1 first try, 0.5 after the retry, 0 fallback) and
+  ``code_ask_constraints`` (share of the last check's picks meeting the Ask).
 - **Reader feedback** the agent posts from the app's outcome reports:
   ``reader_set_reaction``, ``reader_skipped_all``, ``reader_later_status``.
 - **Review rule**: one automation rule on root runs that adds a trace to the
@@ -176,6 +177,7 @@ REVIEW_FLAGS: list[Flag] = [
     Flag("code_pick_rules", "<", 1, "a pick or the set broke a rule, or no picks"),
     Flag("code_recap_facts", "<", 1, "a recap card failed the fact check after its retry"),
     Flag("code_discuss_checks", "<", 1, "a discuss answer needed its retry or the fallback"),
+    Flag("code_ask_constraints", "<", 1, "an Ask pick broke a constraint parsed from the Ask"),
     Flag("reader_set_reaction", "<", 0.5, "the reader gave the set a thumbs-down"),
     Flag("reader_skipped_all", ">", 0.5, "the reader skipped all three picks"),
     Flag("reader_later_status", "<", 0.5, "a picked book was later abandoned"),

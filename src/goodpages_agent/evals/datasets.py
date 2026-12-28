@@ -14,7 +14,8 @@ Datasets:
 - ``goodpages-backtest``: one example per real finish in a reader's history,
   with the history before it as input and the book read next as reference.
 - ``goodpages-ask``: scripted Ask requests (evals/ask_cases.py) on a reader
-  snapshot, with the stated constraints as reference.
+  snapshot, with the stated constraints (hand-written, and as code parses them)
+  as reference.
 - ``goodpages-recap``: YearFacts edge cases (evals/recap_cases.py) and real
   years, with the cards the app shows or skips as reference.
 - ``goodpages-pick-quality``: reading moments for Mark to hand-label.
@@ -224,7 +225,10 @@ def ask_example(case: dict[str, Any], rows: list[Row], settings: dict, as_of: st
         "previousPicks": case.get("previousPicks", []),
         "toolResults": reader_snapshot(rows, holds, loan_days),
     }
-    outputs = {"constraints": case["constraints"]} | never_suggest_reference(rows, as_of)
+    outputs = {
+        "constraints": case["constraints"],
+        "askConstraints": case["parsed"],  # what domain/ask.py reads; ask_constraints_met
+    } | never_suggest_reference(rows, as_of)
     snapshot = "real" if holds == settings["libraryHolds"] else "real, holds setting changed"
     return {
         "key": case["key"],

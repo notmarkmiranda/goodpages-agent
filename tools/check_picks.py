@@ -7,12 +7,14 @@ the final PicksResponse is built from them by code (middleware/picks.py), so
 the model can't change a pick after it was checked.
 """
 
+from datetime import UTC, datetime
+
 from langchain.tools import tool
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command
 from managed_deepagents import ManagedToolRuntime
 
-from goodpages_agent.domain.ask import max_pages_from_ask
+from goodpages_agent.domain.ask import parse_ask
 from goodpages_agent.domain.pick_check import CheckResult, DraftPick, check_pick_set
 from goodpages_agent.domain.pick_rules import MAX_PICKS
 from goodpages_agent.tools.reader_data import fetch_books, fetch_reader_data
@@ -26,12 +28,12 @@ CHECKED_PICKS = "checked_picks"
 async def run_check(drafts: list[DraftPick], runtime) -> CheckResult | str:
     """The check's result, or a message when Good Pages couldn't be read."""
     request = latest_request((runtime.state or {}).get("messages", []))
-    max_pages = max_pages_from_ask(request.ask if request else None)
+    ask = parse_ask(request.ask, datetime.now(UTC).year) if request and request.ask else None
 
     async def use(mcp) -> CheckResult:
         data = await fetch_reader_data(mcp)
         books = await fetch_books(mcp, drafts)
-        return check_pick_set(drafts, data, books, max_pages)
+        return check_pick_set(drafts, data, books, ask)
 
     return await with_goodpages(runtime, use)
 

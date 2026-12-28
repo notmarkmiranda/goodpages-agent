@@ -1,6 +1,8 @@
 """Mapping reader outcomes and code checks to LangSmith feedback (domain/feedback.py)."""
 
+from goodpages_agent.domain.ask import parse_ask
 from goodpages_agent.domain.feedback import (
+    CODE_ASK_CONSTRAINTS,
     CODE_PICK_RULES,
     CODE_RECAP_FACTS,
     READER_LATER_STATUS,
@@ -8,6 +10,7 @@ from goodpages_agent.domain.feedback import (
     READER_SET_REACTION,
     READER_SKIPPED_ALL,
     as_run_id,
+    ask_constraints_feedback,
     feedback_id,
     outcome_feedback,
     pick_rules_feedback,
@@ -197,3 +200,36 @@ def test_code_discuss_checks_scores_each_outcome() -> None:
     assert fallback.feedback_id == discuss_checks_feedback(run, "first_try", []).feedback_id
     assert discuss_checks_feedback(run, None, []) is None  # Discuss wasn't available
     assert discuss_checks_feedback("not-a-run", "first_try", []) is None
+
+
+def test_ask_constraints_share_of_the_last_checks_picks() -> None:
+    ask = parse_ask("something under 300 pages")
+    checked = [
+        CheckedPick(pick(1, "A")),
+        CheckedPick(pick(2, "B"), ["too long"], ask_unmet=["this book has 412 pages"]),
+        CheckedPick(pick(3, "C"), ask_unknown=["no page count"]),
+    ]
+    item = ask_constraints_feedback(RUN, ask, checked)
+    assert (item.key, item.run_id, item.score) == (CODE_ASK_CONSTRAINTS, RUN, 0.6667)
+    assert item.comment == (
+        "2 of 3 picks meet the Ask (under 300 pages) | pick 2: this book has 412 pages"
+        " | 1 with data unknown for a constraint"
+    )
+    assert item.feedback_id == feedback_id(RUN, CODE_ASK_CONSTRAINTS)
+    all_met = ask_constraints_feedback(RUN, ask, [CheckedPick(pick(1, "A"))])
+    assert all_met.score == 1
+
+
+def test_ask_constraints_none_without_constraints_and_zero_without_a_check() -> None:
+    assert ask_constraints_feedback(RUN, parse_ask("a cosy one"), []) is None
+    assert ask_constraints_feedback(RUN, None, []) is None
+    assert ask_constraints_feedback("run-123", parse_ask("under 300 pages"), []) is None
+    item = ask_constraints_feedback(RUN, parse_ask("not sci-fi"), [])
+    assert item.score == 0 and "check_picks never ran (not sci-fi)" in item.comment
+
+
+def test_checked_picks_keep_ask_verdicts_through_state() -> None:
+    c = CheckedPick(pick(1, "A"), ["x"], ask_unmet=["x"], ask_unknown=["y"])
+    assert CheckedPick.from_state(c.to_state()) == c
+    old = {"pick": c.pick.model_dump(by_alias=True), "problems": []}  # saved before D6
+    assert CheckedPick.from_state(old).ask_unmet == []

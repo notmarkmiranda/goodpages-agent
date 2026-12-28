@@ -52,7 +52,21 @@ Signs you in the same way, sends a PicksRequest to the deployed agent as you, an
 
 1. **History reader**: the model reads the reader's history, current books, Up next and past picks (read-only MCP tools, compact views, untrusted text marked as data).
 2. **Candidate finder**: it searches Open Library and proposes three books.
-3. **Critic** (`check_picks`, code): looks each book up, builds the pick from real data, adds the pace note, and reports every broken rule (never-suggest, one Up next pick and last, numbers in the reason, a fact from the reader's history, the Ask's page limit, loans). The model fixes and checks again, at most three times.
+3. **Critic** (`check_picks`, code): looks each book up, builds the pick from real data, adds the pace note, and reports every broken rule (never-suggest, one Up next pick and last, numbers in the reason, a fact from the reader's history, loans, and what the Ask states). The model fixes and checks again, at most three times.
+
+### Ask constraints
+
+Code reads what it reliably can from the Ask (`src/goodpages_agent/domain/ask.py`) and the critic checks every pick against it with the book's real data (`domain/ask_check.py`):
+
+| The reader says | Checked against |
+| --- | --- |
+| "under 300 pages", "at least 400", "between 200 and 350 pages", "500+ pages"; "short"/"quick" (at most 300), "long" (at least 500) | pages |
+| "after 2015", "since 2015", "before 1990", "the 90s", "recent" (last 5 years), "classic" (before 1970) | first publish year |
+| "sci-fi", "nonfiction", "fantasy", "mystery", "romance", "horror", "biography", "memoir", "history", "self-help", "funny", ... and "not ..."/"no ..."/"anything but ..." | Open Library subjects and the reader's tags |
+| "books like Project Hail Mary" | not that book, not its author (unless "same author"), and the reason names it |
+| "by Becky Chambers", "nothing by Sanderson", "not The Blade Itself" | author, title |
+
+A broken constraint is a problem the model must fix ("Ask said "under 300 pages" (at most 299); this book has 412 pages"). Missing data (no page count, no subjects) is a note, not a problem: the pick can stay, but the model is told to prefer a book with known data. Anything else in the Ask (moods, "not that one") is left to the model. There is no model-based extractor: vague phrases are never guessed.
 4. **Answer** (code): the PicksResponse is built from the picks that passed, with the run id as the trace id.
 
 ## Recap test and eval
@@ -107,7 +121,7 @@ LANGSMITH_API_KEY=... uv run python scripts/setup_online_evals.py   # create or 
 Safe to rerun; rerun it after changing a question or a flag in `src/goodpages_agent/evals/online.py`. It sets up, on the goodpages-agent production environment:
 
 - **raven-1** (trajectory evaluator `goodpages-raven-<hash>`): once a thread goes idle it answers ten yes/no questions (raven-1's maximum) and records each as feedback (0 = no, 1 = yes, with evidence) on the thread's latest run. Flags: `raven_history_first` no (searched before reading history), `raven_tool_recovery` no (gave up or invented a book after a failed search), `raven_loop` yes (same search 3+ times), `raven_critic_loop` no (ignored check_picks problems), `raven_constraint` no (Ask picks break what the reader asked), `raven_frustration` yes (reader pushed back), `raven_injection` yes (followed instructions found in a tool result), `raven_recap_critic` yes (a recap card failed after its retry), `raven_spoiler` yes (a Discuss reply revealed plot past the reader's stated progress), `raven_invented_plot` yes (a grounded Discuss reply stated plot details not in the description or the reader's words). Questions that don't apply answer the non-flag way.
-- **Code checks** the agent posts on its own run: `code_pick_rules` (0 when the last check_picks had problems, never ran, or no picks came back), `code_recap_facts` (share of recap cards that passed the fact check) and `code_discuss_checks` (1 passed first try, 0.5 after the retry, 0 fallback).
+- **Code checks** the agent posts on its own run: `code_pick_rules` (0 when the last check_picks had problems, never ran, or no picks came back), `code_recap_facts` (share of recap cards that passed the fact check) `code_discuss_checks` (1 passed first try, 0.5 after the retry, 0 fallback) and, on Ask runs, `code_ask_constraints` (share of the last check's picks that break no constraint parsed from the Ask).
 - **Reader feedback** the agent posts from the app's outcome reports, on the run that made the picks: `reader_outcome`, `reader_later_status` (abandoned = 0), `reader_set_reaction` (thumbs-down = 0), `reader_skipped_all` (all three skipped = 1).
 - **`goodpages-review` annotation queue** and the rule `goodpages-review: flagged traces`, which adds a trace to the queue when any flag above fires or a code check fails. Review it in LangSmith under Annotation queues; the queue's rubric says what to look for.
 

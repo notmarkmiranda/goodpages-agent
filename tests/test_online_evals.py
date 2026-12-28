@@ -57,12 +57,14 @@ def test_the_review_filter_covers_code_checks_and_reader_feedback() -> None:
     assert flags[fb.CODE_PICK_RULES] == ("<", 1)
     assert flags[fb.CODE_RECAP_FACTS] == ("<", 1)
     assert flags[fb.CODE_DISCUSS_CHECKS] == ("<", 1)  # retry 0.5 and fallback 0 both flag
+    assert flags[fb.CODE_ASK_CONSTRAINTS] == ("<", 1)  # any pick breaking the Ask flags
     assert flags[fb.READER_SET_REACTION] == ("<", 0.5)  # thumbs-down scores 0
     assert flags[fb.READER_SKIPPED_ALL] == (">", 0.5)
     assert flags[fb.READER_LATER_STATUS] == ("<", 0.5)  # abandoned scores 0
     trace_filter = online.review_trace_filter()
     assert trace_filter.count(" OR ") == len(online.REVIEW_FLAGS) - 1
     assert "feedback.code_pick_rules.score:<1" in trace_filter
+    assert "feedback.code_ask_constraints.score:<1" in trace_filter
     assert "feedback.raven_loop.score:>0.5" in trace_filter
     assert online.RUN_FILTER == "eq(is_root, true)"
 

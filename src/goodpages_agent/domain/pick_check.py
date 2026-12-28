@@ -14,6 +14,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from goodpages_agent.domain.ask import AskConstraints
+from goodpages_agent.domain.ask_check import BookFacts, check_book, resolve_like_authors, unknown
 from goodpages_agent.domain.book_key import book_key
 from goodpages_agent.domain.loans import loan_days_to_mention
 from goodpages_agent.domain.never_suggest import NeverSuggest
@@ -76,36 +78,73 @@ class ReaderData:
 
 @dataclass(frozen=True)
 class CheckedPick:
+    """A checked pick. ``ask_unmet`` are the Ask constraints it breaks (also in
+    ``problems``); ``ask_unknown`` the ones its data can't settle (notes, never problems)."""
+
     pick: Pick
     problems: list[str] = field(default_factory=list)
+    ask_unmet: list[str] = field(default_factory=list)
+    ask_unknown: list[str] = field(default_factory=list)
 
     def to_state(self) -> dict[str, Any]:
-        return {"pick": self.pick.model_dump(by_alias=True), "problems": self.problems}
+        return {
+            "pick": self.pick.model_dump(by_alias=True),
+            "problems": self.problems,
+            "askUnmet": self.ask_unmet,
+            "askUnknown": self.ask_unknown,
+        }
 
     @classmethod
     def from_state(cls, data: Mapping[str, Any]) -> "CheckedPick":
-        return cls(Pick.model_validate(data["pick"]), list(data.get("problems", [])))
+        return cls(
+            Pick.model_validate(data["pick"]),
+            list(data.get("problems", [])),
+            list(data.get("askUnmet", [])),
+            list(data.get("askUnknown", [])),
+        )
 
 
 @dataclass(frozen=True)
 class CheckResult:
     picks: list[CheckedPick]
     set_problems: list[str]
+    ask_checked: str = ""  # the Ask constraints code checked, in a line ("" when none)
 
     @property
     def passed(self) -> bool:
         return not self.set_problems and all(not c.problems for c in self.picks)
 
+    def notes(self) -> list[str]:
+        """Ask constraints the data can't settle (unknown): never blocking."""
+        return [
+            f"- pick {c.pick.position}: {'; '.join(c.ask_unknown)}"
+            for c in self.picks
+            if c.ask_unknown
+        ]
+
     def report(self) -> str:
-        """What the model reads back: pass, or every problem to fix."""
+        """What the model reads back: pass, or every problem to fix (plus notes on Ask
+        constraints the book data can't settle)."""
+        notes = self.notes()
+        note_lines = (
+            [
+                "Not blocking, the data can't tell (prefer a book with known data if one fits "
+                "as well):",
+                *notes,
+            ]
+            if notes
+            else []
+        )
+        ask_line = [f"Ask constraints checked: {self.ask_checked}"] if self.ask_checked else []
         if self.passed:
-            return "PASS: all picks keep the rules. Give your final answer now."
+            head = "PASS: all picks keep the rules. Give your final answer now."
+            return "\n".join([head, *ask_line, *note_lines])
         lines = ["FIX these, then call check_picks again with the whole set:"]
         for c in self.picks:
             status = "; ".join(c.problems) if c.problems else "ok"
             lines.append(f"- pick {c.pick.position}: {status}")
         lines += [f"- set: {p}" for p in self.set_problems]
-        return "\n".join(lines)
+        return "\n".join(lines + ask_line + note_lines)
 
 
 # --- Building one pick -------------------------------------------------------
@@ -181,14 +220,26 @@ def _resolve(
     return pick, [f"may not be suggested: {blocked}"] if blocked else []
 
 
-def _page_problems(pick: Pick, max_pages: int | None) -> list[str]:
-    if max_pages is None:
-        return []
-    if pick.pages is None:
-        return [f"no page count to check against the Ask's limit of {max_pages}"]
-    if pick.pages > max_pages:
-        return [f"{pick.pages} pages; the Ask allows at most {max_pages}"]
-    return []
+def book_facts(
+    draft: DraftPick, data: ReaderData, books: Mapping[str, BookDetails]
+) -> BookFacts | None:
+    """The real data behind a draft, for the Ask checks (None when the book wasn't found)."""
+    if draft.up_next_book_id:
+        shelf = data.up_next_book(draft.up_next_book_id)
+        if shelf is None:
+            return None
+        return BookFacts(shelf.title, shelf.author, shelf.pages, None, (), tuple(shelf.tags))
+    details = books.get(draft.open_library_id or "")
+    if details is None:
+        return None
+    return BookFacts(
+        details.title,
+        details.author,
+        details.pages,
+        details.first_publish_year,
+        tuple(details.subjects),
+        (),
+    )
 
 
 def _same_author(a: str | None, b: str | None) -> bool:
@@ -233,10 +284,13 @@ def check_pick_set(
     drafts: list[DraftPick],
     data: ReaderData,
     books: Mapping[str, BookDetails],
-    max_pages: int | None = None,
+    ask: AskConstraints | None = None,
 ) -> CheckResult:
-    """Build each pick from real data and list every rule it breaks."""
+    """Build each pick from real data and list every rule it breaks, including every
+    constraint parsed from the Ask (domain/ask_check.py: unmet ones are problems,
+    unknown ones are notes)."""
     rules = NeverSuggest(data.library(), data.pick_history, data.now)
+    like_authors = resolve_like_authors(ask, data.library()) if ask else {}
     facts = history_facts(data.library())
     numbers = available_numbers(data, books.values())
     checked = []
@@ -245,12 +299,17 @@ def check_pick_set(
         note = pace_note(data.timeline.pace, pick.pages)
         pick = pick.model_copy(update={"position": position, "pace_note": note})
         note_numbers = {value for _, value in numbers_in_text(note or "")}
-        problems += _page_problems(pick, max_pages)
+        facts_for_ask = book_facts(draft, data, books) if ask and not ask.empty else None
+        verdicts = (
+            check_book(facts_for_ask, ask, pick.reason, like_authors) if facts_for_ask else []
+        )
+        ask_unmet = [v.detail for v in verdicts if v.status == "unmet"]
+        problems += ask_unmet
         problems += _loan_problems(pick, data)
         problems += _series_problems(pick, data)
         problems += reason_problems(pick, numbers | note_numbers, facts)
-        checked.append(CheckedPick(pick, problems))
+        checked.append(CheckedPick(pick, problems, ask_unmet, unknown(verdicts)))
     set_problems = pick_set_violations([c.pick for c in checked])
     if len(checked) < MAX_PICKS:
         set_problems.append(f"{len(checked)} picks; propose {MAX_PICKS}")
-    return CheckResult(checked, set_problems)
+    return CheckResult(checked, set_problems, ask.describe() if ask else "")

@@ -133,7 +133,7 @@ def test_check_picks_applies_the_ask_page_limit(server) -> None:
     server.outputs["get_book"] = night_circus
     out = run(check_picks, {"picks": DRAFTS}, runtime(messages=[ask("something under 300 pages")]))
     report = out.update["messages"][0].content
-    assert "387 pages; the Ask allows at most 299" in report
+    assert 'Ask said "under 300 pages" (at most 299); this book has 387 pages' in report
 
 
 def test_check_picks_with_ai_off_returns_a_message(server) -> None:

@@ -8,10 +8,12 @@ run's ``structured_response``, which is what the app reads.
 
 Online feedback (middleware/feedback.py, in the background): before the run,
 the app's outcome reports on earlier picks go to LangSmith as feedback on the
-runs that made them; after it, ``code_pick_rules`` on this run.
+runs that made them; after it, ``code_pick_rules`` on this run and, on Ask
+runs whose Ask code can parse, ``code_ask_constraints``.
 """
 
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Annotated, Any, NotRequired
 from uuid import uuid4
 
@@ -19,7 +21,12 @@ from langchain.agents.middleware import AgentMiddleware, AgentState
 from langgraph.config import get_config
 from langsmith.run_helpers import get_current_run_tree
 
-from goodpages_agent.domain.feedback import outcome_feedback, pick_rules_feedback
+from goodpages_agent.domain.ask import parse_ask
+from goodpages_agent.domain.feedback import (
+    ask_constraints_feedback,
+    outcome_feedback,
+    pick_rules_feedback,
+)
 from goodpages_agent.domain.pick_check import CheckedPick
 from goodpages_agent.domain.picks_response import assemble_response
 from middleware.feedback import post_feedback
@@ -94,5 +101,16 @@ class PicksMiddleware(AgentMiddleware[PicksState]):
         if response is None:
             return None
         checked = [CheckedPick.from_state(c) for c in state.get(CHECKED_PICKS) or []]
-        post_feedback([pick_rules_feedback(trace_id, response, checked)])
+        request = latest_request(state.get("messages", []))
+        ask = (
+            parse_ask(request.ask, datetime.now(UTC).year)
+            if request and request.trigger == "ask" and request.ask
+            else None
+        )
+        post_feedback(
+            [
+                pick_rules_feedback(trace_id, response, checked),
+                ask_constraints_feedback(trace_id, ask, checked),
+            ]
+        )
         return {"structured_response": response}

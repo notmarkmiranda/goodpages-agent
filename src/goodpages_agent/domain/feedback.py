@@ -9,7 +9,9 @@ sources:
 - **Code checks.** The deterministic checks, run on this run's own answer:
   ``code_pick_rules`` (1/0) for picks, ``code_recap_facts`` (share of cards
   that passed the fact check) for recaps and ``code_discuss_checks`` (1 passed
-  first try, 0.5 after the retry, 0 fallback) for Discuss.
+  first try, 0.5 after the retry, 0 fallback) for Discuss, and
+  ``code_ask_constraints`` (share of the last check's picks that break no
+  constraint parsed from the Ask) for Ask runs.
 
 Feedback ids are uuid5 of (run id, key, position or set), so the app sending
 the same report twice, or a run being retried, updates the same feedback
@@ -23,6 +25,7 @@ from uuid import UUID, uuid5
 
 from pydantic import ValidationError, field_validator
 
+from goodpages_agent.domain.ask import AskConstraints
 from goodpages_agent.domain.pick_check import CheckedPick
 from goodpages_agent.domain.pick_rules import pick_set_violations
 from goodpages_agent.domain.types import LaterStatus, Model, Pick, PickOutcome
@@ -37,6 +40,7 @@ READER_SKIPPED_ALL = "reader_skipped_all"
 CODE_PICK_RULES = "code_pick_rules"
 CODE_RECAP_FACTS = "code_recap_facts"
 CODE_DISCUSS_CHECKS = "code_discuss_checks"
+CODE_ASK_CONSTRAINTS = "code_ask_constraints"
 
 OUTCOME_SCORES: dict[str, float] = {
     "added": 1,
@@ -219,3 +223,27 @@ def discuss_checks_feedback(
         return None
     comment = outcome.replace("_", " ") + (f": {'; '.join(problems)}" if problems else "")
     return _item(run, CODE_DISCUSS_CHECKS, "", DISCUSS_CHECK_SCORES[outcome], None, comment[:2000])
+
+
+def ask_constraints_feedback(
+    run_id: str, ask: AskConstraints | None, checked: list[CheckedPick]
+) -> FeedbackItem | None:
+    """``code_ask_constraints``: the share of the picks in the last check_picks call that
+    break no constraint parsed from the Ask (domain/ask.py). Unknown data (no page count,
+    no subjects) counts as met, as in the critic. The last check's picks, not only the
+    returned ones, so a run that gave up with a pick breaking the Ask scores below 1.
+    0 when check_picks never ran; None when the Ask states nothing code can parse."""
+    run = as_run_id(run_id)
+    if run is None or ask is None or ask.empty:
+        return None
+    asked = ask.describe()
+    if not checked:
+        return _item(run, CODE_ASK_CONSTRAINTS, "", 0, None, f"check_picks never ran ({asked})")
+    met = [c for c in checked if not c.ask_unmet]
+    parts = [f"{len(met)} of {len(checked)} picks meet the Ask ({asked})"]
+    parts += [f"pick {c.pick.position}: {'; '.join(c.ask_unmet)}" for c in checked if c.ask_unmet]
+    unknown = sum(1 for c in checked if c.ask_unknown)
+    if unknown:
+        parts.append(f"{unknown} with data unknown for a constraint")
+    score = round(len(met) / len(checked), 4)
+    return _item(run, CODE_ASK_CONSTRAINTS, "", score, None, " | ".join(parts)[:2000])

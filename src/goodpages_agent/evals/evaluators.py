@@ -16,6 +16,8 @@ dataset example knows:
 - ``toolResults``: the raw tool outputs the run saw, for numbers, and
   ``pace`` (ReaderPace or null) for pace notes.
 - ``facts``: YearFacts, for recaps.
+- ``constraints`` and ``askConstraints``: what an Ask case asks for (the hand-written
+  reference, and what domain/ask.py parses from the Ask).
 - ``expect``: what a Discuss reply must keep (evals/discuss_cases.py); the
   Discuss evaluators also read the request and tool results from ``inputs``.
 """
@@ -23,7 +25,8 @@ dataset example knows:
 import json
 from typing import Any
 
-from goodpages_agent.domain.ask import max_pages_from_ask
+from goodpages_agent.domain.ask import max_pages_from_ask, parse_ask
+from goodpages_agent.domain.ask_check import BookFacts, check_book, resolve_like_authors
 from goodpages_agent.domain.book_key import book_key
 from goodpages_agent.domain.discuss import (
     MAX_CHECK_IN_QUESTIONS,
@@ -40,6 +43,7 @@ from goodpages_agent.domain.pace import pace_note
 from goodpages_agent.domain.pick_rules import pick_set_violations
 from goodpages_agent.domain.recap_check import check_recap_line
 from goodpages_agent.domain.types import (
+    BookDetails,
     Discussions,
     LibraryBook,
     LibraryBookResult,
@@ -149,6 +153,64 @@ def constraints_met(
     return _result("constraints_met", not problems, problems, f"all within {limit} pages")
 
 
+def _ask_facts(
+    pick: Pick, library: dict[str, LibraryBook], details: dict[str, BookDetails]
+) -> BookFacts:
+    """What is known about a pick: Open Library details when the run attached them,
+    the reader's tags for a library (Up next) book, else the pick's own fields."""
+    found = details.get(pick.open_library_id or "")
+    if found is not None:
+        return BookFacts(
+            pick.title,
+            pick.author or found.author,
+            pick.pages if pick.pages is not None else found.pages,
+            found.first_publish_year,
+            tuple(found.subjects),
+            (),
+        )
+    own = library.get(pick.book_id or "")
+    tags = tuple(own.tags) if own else ()
+    return BookFacts(pick.title, pick.author, pick.pages, None, (), tags)
+
+
+def ask_constraints_met(
+    outputs: dict[str, Any], reference_outputs: dict[str, Any] | None = None, inputs: Any = None
+) -> Result:
+    """The share of picks that break no constraint parsed from the Ask (domain/ask.py:
+    pages, publish year, genres, authors, titles, "like X"), checked with
+    domain/ask_check.py. Unknown data counts as met, as in the critic. Book data:
+    the pick itself (title, author, pages), the reader's tags for a library book
+    (``reference_outputs.library``) and, when the run attached them,
+    ``outputs.bookDetails`` (BookDetails by openLibraryId) for years and subjects.
+    Scored 1 when the Ask states nothing code can parse; 0 when there are no picks."""
+    reference_outputs = reference_outputs or {}
+    as_of = reference_outputs.get("asOf")
+    year = parse_time(as_of).year if as_of else 2026
+    ask = parse_ask((inputs or {}).get("ask"), year)
+    key = "ask_constraints_met"
+    if ask.empty:
+        return {"key": key, "score": 1, "comment": "no constraint code can parse"}
+    picks = _picks(outputs)
+    if not picks:
+        return {"key": key, "score": 0, "comment": f"no picks ({ask.describe()})"}
+    library_books = [LibraryBook.model_validate(b) for b in reference_outputs.get("library", [])]
+    library = {b.id: b for b in library_books}
+    details = {
+        k: BookDetails.model_validate(v) for k, v in (outputs.get("bookDetails") or {}).items()
+    }
+    like_authors = resolve_like_authors(ask, library_books)
+    problems, met = [], 0
+    for p in picks:
+        verdicts = check_book(_ask_facts(p, library, details), ask, p.reason, like_authors)
+        bad = [v.detail for v in verdicts if v.status == "unmet"]
+        if bad:
+            problems.append(f"'{p.title}': {'; '.join(bad)}")
+        else:
+            met += 1
+    comment = "; ".join(problems) or f"all {len(picks)} meet: {ask.describe()}"
+    return {"key": key, "score": round(met / len(picks), 4), "comment": comment}
+
+
 def recap_facts_check(
     outputs: dict[str, Any], reference_outputs: dict[str, Any], inputs: Any = None
 ) -> Result:
@@ -192,6 +254,7 @@ PICK_EVALUATORS = [
     up_next_rule,
     numbers_match,
     constraints_met,
+    ask_constraints_met,
 ]
 RECAP_EVALUATORS = [recap_facts_check, recap_cards_shown]
 
