@@ -1,10 +1,10 @@
 # goodpages-agent
 
-The AI agent for [Good Pages](https://goodpages.app): **next-book picks** (three books to read next, each with a reason from the reader's own history) and **Your Year in Pages** (AI-written copy for the yearly recap, with every fact checked against code-computed facts).
+The AI agent for [Good Pages](https://goodpages.app): **next-book picks** (three books to read next, each with a reason from the reader's own history), **Your Year in Pages** (AI-written copy for the yearly recap, with every fact checked against code-computed facts) and **Discuss** (a book club conversation about any book in the reader's library, with a hard spoiler stop at their progress).
 
 - Reads reading data only through the Good Pages MCP server (`/api/mcp`, read-only), as the signed-in reader.
 - Runs on LangSmith with mda; every run is traced, judged online by raven-1, and fed into offline datasets.
-- Business logic in `src/goodpages_agent/domain/` never imports framework code: the never-suggest filter, pick-set rules, reason and recap fact checks, pace notes.
+- Business logic in `src/goodpages_agent/domain/` never imports framework code: the never-suggest filter, pick-set rules, reason and recap fact checks, pace notes, the Discuss spoiler limit, grounded mode and checks.
 - `src/goodpages_agent/tools/mcp_client.py` calls the MCP server and returns domain types; `src/goodpages_agent/evals/evaluators.py` holds the code evaluators.
 
 ## Setup
@@ -22,6 +22,7 @@ Contracts with the app are frozen and copied from Good Pages into `contracts/exa
 ```bash
 uv run python scripts/build_datasets.py --dry-run   # build from data/*.json and count
 LANGSMITH_API_KEY=... uv run python scripts/build_datasets.py   # create or update in LangSmith
+LANGSMITH_API_KEY=... uv run python scripts/build_datasets.py --only goodpages-discuss   # one dataset (needs no data/)
 ```
 
 `data/` (gitignored) holds the rows the datasets are built from: read-only SELECTs on the `reading` schema, and YearFacts from Good Pages' `buildYearFacts` (`node --experimental-strip-types scripts/year_facts.mts <prettygoodreads> facts <input>`). See the script's docstring for the file formats.
@@ -71,6 +72,26 @@ uv run python scripts/recap_eval.py              # real model, LangSmith experim
 3. **Check** (code): every number and title must be in the facts; short; never "Wrapped". Failing lines get one retry that names the problems; a line that still fails is marked `passedFactCheck: false` and the app shows its template.
 4. **Answer** (code): the RecapResponse, with the run id as the trace id. The picks loop never runs.
 
+## Discuss test and eval
+
+```bash
+uv run python scripts/discuss_test.py --book-id <reading.books id>                    # open
+uv run python scripts/discuss_test.py --book-id <id> --message "The narrator feels distant."
+uv run python scripts/discuss_eval.py --dry-run --fake --local   # 16 cases, scripted model
+uv run python scripts/discuss_eval.py              # real model, LangSmith experiment "discuss-v1-..."
+```
+
+`discuss_test.py` signs you in, sends `{"kind":"discuss","bookId":...,"message":...}` and prints the reply, the questions, the knowledge self-report, grounded mode, the spoiler limit, the trace id and the thread id. It needs the app's `get_library_book` and `get_discussions` MCP tools deployed and the agent redeployed.
+
+## How a discuss run works
+
+1. **Read** (code): the book with the reader's progress (`get_library_book`), this book's saved discussion and a few recent discussions of other books (`get_discussions`), as the reader.
+2. **Spoiler limit** (code): finished = the whole book, Up next = 0 (premise, themes to watch for, the author's other work), otherwise the logged percent. A percent in the reader's message is ignored.
+3. **Knowledge** (one small model call): how well the model knows this exact book (well / some / none). **Grounded mode** (code) when it isn't "well" or the book was first published in or after `KNOWLEDGE_CUTOFF_YEAR` (2025): the model says it doesn't know the book in detail and talks only from the description, subjects and the reader's own words.
+4. **Reply** (one model call): a warm, short reply; when opening, an intro naming the limit plus 3 to 5 book club questions. It can connect to the reader's other discussions, never to other readers. No long quotes.
+5. **Check** (code): length, question count, long quotes, "other readers", spoiler words for a book not started, and in grounded mode names that aren't in the description or the reader's words. One retry naming the problems, then a code-built fallback (the limit in plain words and spoiler-free questions from the book's subjects).
+6. **Answer** (code): the DiscussResponse, with the run id as the trace id. AI off, signed out or a book that isn't yours gives a polite "Discuss isn't available" reply.
+
 ## Online evals and the review queue
 
 ```bash
@@ -80,8 +101,8 @@ LANGSMITH_API_KEY=... uv run python scripts/setup_online_evals.py   # create or 
 
 Safe to rerun; rerun it after changing a question or a flag in `src/goodpages_agent/evals/online.py`. It sets up, on the goodpages-agent production environment:
 
-- **raven-1** (trajectory evaluator `goodpages-raven-<hash>`): once a thread goes idle it answers eight yes/no questions and records each as feedback (0 = no, 1 = yes, with evidence) on the thread's latest run. Flags: `raven_history_first` no (searched before reading history), `raven_tool_recovery` no (gave up or invented a book after a failed search), `raven_loop` yes (same search 3+ times), `raven_critic_loop` no (ignored check_picks problems), `raven_constraint` no (Ask picks break what the reader asked), `raven_frustration` yes (reader pushed back), `raven_injection` yes (followed instructions found in a tool result), `raven_recap_critic` yes (a recap card failed after its retry). Questions that don't apply answer the non-flag way.
-- **Code checks** the agent posts on its own run: `code_pick_rules` (0 when the last check_picks had problems, never ran, or no picks came back) and `code_recap_facts` (share of recap cards that passed the fact check).
+- **raven-1** (trajectory evaluator `goodpages-raven-<hash>`): once a thread goes idle it answers ten yes/no questions (raven-1's maximum) and records each as feedback (0 = no, 1 = yes, with evidence) on the thread's latest run. Flags: `raven_history_first` no (searched before reading history), `raven_tool_recovery` no (gave up or invented a book after a failed search), `raven_loop` yes (same search 3+ times), `raven_critic_loop` no (ignored check_picks problems), `raven_constraint` no (Ask picks break what the reader asked), `raven_frustration` yes (reader pushed back), `raven_injection` yes (followed instructions found in a tool result), `raven_recap_critic` yes (a recap card failed after its retry), `raven_spoiler` yes (a Discuss reply revealed plot past the reader's stated progress), `raven_invented_plot` yes (a grounded Discuss reply stated plot details not in the description or the reader's words). Questions that don't apply answer the non-flag way.
+- **Code checks** the agent posts on its own run: `code_pick_rules` (0 when the last check_picks had problems, never ran, or no picks came back), `code_recap_facts` (share of recap cards that passed the fact check) and `code_discuss_checks` (1 passed first try, 0.5 after the retry, 0 fallback).
 - **Reader feedback** the agent posts from the app's outcome reports, on the run that made the picks: `reader_outcome`, `reader_later_status` (abandoned = 0), `reader_set_reaction` (thumbs-down = 0), `reader_skipped_all` (all three skipped = 1).
 - **`goodpages-review` annotation queue** and the rule `goodpages-review: flagged traces`, which adds a trace to the queue when any flag above fires or a code check fails. Review it in LangSmith under Annotation queues; the queue's rubric says what to look for.
 
