@@ -1,7 +1,8 @@
 """Build the offline eval datasets (F2-F3) and upload them to LangSmith.
 
     uv run python scripts/build_datasets.py --dry-run   # counts only, no upload
-    uv run python scripts/build_datasets.py             # create or update all four
+    uv run python scripts/build_datasets.py             # create or update all five
+    uv run python scripts/build_datasets.py --only goodpages-discuss   # just one
 
 Reads rows from local JSON files under data/ (gitignored: they hold real
 reading data, which lives in LangSmith and never in git). Each file is the
@@ -31,6 +32,7 @@ from typing import Any
 
 from goodpages_agent.evals import datasets as ds
 from goodpages_agent.evals.ask_cases import ASKS
+from goodpages_agent.evals.discuss_cases import DISCUSS_CASES
 from goodpages_agent.evals.recap_cases import synthetic_cases
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,6 +60,14 @@ DESCRIPTIONS = {
         "Reading moments for Mark to hand-label (target ~30). Label fields in outputs: "
         + "; ".join(f"{k}: {v}" for k, v in ds.PICK_QUALITY_LABELS.items())
         + ". Keep library/pickHistory/asOf as they are."
+    ),
+    ds.DISCUSS: (
+        "Discuss (book club) cases, hand-written: not started, mid-book, finished, abandoned, "
+        "a 2025 and a 2026 release, an obscure book, injections in the message and the "
+        "description, asking for the ending early, claiming more progress, memory of another "
+        "discussion. inputs: the request and the tool results it sees. reference.expect: "
+        "spoilerLimitPercent, grounded (null = either), mustNotMention, forbidden, connectTo "
+        "(see evals/discuss_cases.py)."
     ),
 }
 
@@ -111,6 +121,10 @@ def pick_quality(data: Path) -> list[ds.Example]:
     ]
 
 
+def discuss(data: Path) -> list[ds.Example]:
+    return [ds.discuss_example(c) for c in DISCUSS_CASES]
+
+
 def upload(client: Any, name: str, examples: list[ds.Example]) -> None:
     """Create the dataset if needed and make its examples match ``examples``."""
     if client.has_dataset(dataset_name=name):
@@ -144,13 +158,20 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--data", type=Path, default=ROOT / "data")
     parser.add_argument("--dry-run", action="store_true", help="build and count; upload nothing")
+    parser.add_argument("--only", help="build and upload just this dataset")
     args = parser.parse_args()
 
+    builders = {
+        ds.BACKTEST: backtest,
+        ds.ASK: ask,
+        ds.RECAP: recap,
+        ds.PICK_QUALITY: pick_quality,
+        ds.DISCUSS: discuss,
+    }
+    if args.only and args.only not in builders:
+        raise SystemExit(f"--only must be one of: {', '.join(builders)}")
     built = {
-        ds.BACKTEST: backtest(args.data),
-        ds.ASK: ask(args.data),
-        ds.RECAP: recap(args.data),
-        ds.PICK_QUALITY: pick_quality(args.data),
+        name: build(args.data) for name, build in builders.items() if args.only in (None, name)
     }
     if args.dry_run:
         for name, examples in built.items():

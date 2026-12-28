@@ -18,6 +18,8 @@ Datasets:
 - ``goodpages-recap``: YearFacts edge cases (evals/recap_cases.py) and real
   years, with the cards the app shows or skips as reference.
 - ``goodpages-pick-quality``: reading moments for Mark to hand-label.
+- ``goodpages-discuss``: hand-written Discuss cases (evals/discuss_cases.py),
+  with the properties a good reply keeps as reference.
 """
 
 from collections import Counter
@@ -33,6 +35,7 @@ BACKTEST = "goodpages-backtest"
 ASK = "goodpages-ask"
 RECAP = "goodpages-recap"
 PICK_QUALITY = "goodpages-pick-quality"
+DISCUSS = "goodpages-discuss"
 
 MIN_HISTORY = 10  # finishes needed before a backtest example is worth making
 WINDOW = 3  # the looser metric: the pick is one of the next 3 finishes
@@ -287,4 +290,38 @@ def pick_quality_example(
         "inputs": {"request": request, "toolResults": reader_snapshot(rows, holds, loan_days)},
         "outputs": unlabeled() | never_suggest_reference(rows, as_of),
         "metadata": {"source": "real snapshot", "labeled": False},
+    }
+
+
+# goodpages-discuss --------------------------------------------------------------
+
+
+def discuss_example(case: dict[str, Any]) -> Example:
+    """A Discuss request with the tool results it would see, and what it must keep."""
+    book = case["book"]
+    this_book = (
+        [
+            {
+                "bookId": book["id"],
+                "title": book["title"],
+                "author": book["author"],
+                "updatedAt": "2026-12-28T10:00:00Z",
+                "messages": case["history"],
+            }
+        ]
+        if case["history"]
+        else []
+    )
+    return {
+        "key": case["key"],
+        "inputs": {
+            "request": {"kind": "discuss", "bookId": book["id"], "message": case["message"]},
+            "toolResults": {
+                "get_library_book": {"book": book},
+                "get_discussions_book": {"discussions": this_book},
+                "get_discussions_recent": {"discussions": case["others"]},
+            },
+        },
+        "outputs": {"expect": case["expect"], "note": case["note"]},
+        "metadata": {"source": "hand-written"},
     }

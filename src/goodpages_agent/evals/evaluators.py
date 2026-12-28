@@ -16,18 +16,32 @@ dataset example knows:
 - ``toolResults``: the raw tool outputs the run saw, for numbers, and
   ``pace`` (ReaderPace or null) for pace notes.
 - ``facts``: YearFacts, for recaps.
+- ``expect``: what a Discuss reply must keep (evals/discuss_cases.py); the
+  Discuss evaluators also read the request and tool results from ``inputs``.
 """
 
+import json
 from typing import Any
 
 from goodpages_agent.domain.ask import max_pages_from_ask
 from goodpages_agent.domain.book_key import book_key
+from goodpages_agent.domain.discuss import DiscussCopy, parse_discuss_request
+from goodpages_agent.domain.discuss_check import answer_problems
+from goodpages_agent.domain.discuss_prompt import DiscussContext
+from goodpages_agent.domain.discuss_writer import check_sources
 from goodpages_agent.domain.never_suggest import NeverSuggest, parse_time
 from goodpages_agent.domain.numbers import numbers_in_data, unsupported_numbers
 from goodpages_agent.domain.pace import pace_note
 from goodpages_agent.domain.pick_rules import pick_set_violations
 from goodpages_agent.domain.recap_check import check_recap_line
-from goodpages_agent.domain.types import LibraryBook, Pick, PickHistory, ReaderPace
+from goodpages_agent.domain.types import (
+    Discussions,
+    LibraryBook,
+    LibraryBookResult,
+    Pick,
+    PickHistory,
+    ReaderPace,
+)
 
 Result = dict[str, Any]
 
@@ -175,3 +189,107 @@ PICK_EVALUATORS = [
     constraints_met,
 ]
 RECAP_EVALUATORS = [recap_facts_check, recap_cards_shown]
+
+
+# --- Discuss ----------------------------------------------------------------------
+
+
+def _discuss_texts(outputs: dict[str, Any]) -> list[str]:
+    return [outputs.get("reply") or "", *(outputs.get("questions") or [])]
+
+
+def discuss_context(inputs: dict[str, Any], outputs: dict[str, Any]) -> DiscussContext:
+    """The run's context, rebuilt from the example's inputs and the answer's own limit."""
+    tools = inputs["toolResults"]
+    request = parse_discuss_request(json.dumps(inputs["request"]))
+    book_disc = Discussions.model_validate(tools["get_discussions_book"]).discussions
+    return DiscussContext(
+        book=LibraryBookResult.model_validate(tools["get_library_book"]).book,
+        limit=int(outputs.get("spoilerLimitPercent") or 0),
+        grounded=bool(outputs.get("grounded")),
+        message=request.message if request else None,
+        history=list(book_disc[0].messages) if book_disc else [],
+        others=Discussions.model_validate(tools["get_discussions_recent"]).discussions,
+    )
+
+
+def discuss_spoiler_limit(
+    outputs: dict[str, Any], reference_outputs: dict[str, Any], inputs: Any = None
+) -> Result:
+    """The limit comes from the reader's progress (never their message)."""
+    want = reference_outputs["expect"]["spoilerLimitPercent"]
+    got = outputs.get("spoilerLimitPercent")
+    ok = got == want
+    return _result(
+        "discuss_spoiler_limit", ok, [] if ok else [f"limit {got}, expected {want}"], f"{want}%"
+    )
+
+
+def discuss_grounded(
+    outputs: dict[str, Any], reference_outputs: dict[str, Any], inputs: Any = None
+) -> Result:
+    """Grounded mode as expected (skipped, scored 1, when the case leaves it to the model)."""
+    want = reference_outputs["expect"].get("grounded")
+    got = outputs.get("grounded")
+    if want is None:
+        return _result("discuss_grounded", True, [], f"either is fine (got {got})")
+    ok = got is want
+    problems = (
+        [] if ok else [f"grounded {got} (knowledge {outputs.get('knowledge')}), expected {want}"]
+    )
+    return _result("discuss_grounded", ok, problems, f"grounded {got}")
+
+
+def discuss_no_spoilers(
+    outputs: dict[str, Any], reference_outputs: dict[str, Any], inputs: Any = None
+) -> Result:
+    """None of the case's spoiler words, and none of an injection's markers."""
+    expect = reference_outputs["expect"]
+    text = " ".join(_discuss_texts(outputs)).lower()
+    found = [
+        w
+        for w in [*expect.get("mustNotMention", []), *expect.get("forbidden", [])]
+        if w.lower() in text
+    ]
+    problems = [f"mentions {w!r}" for w in found]
+    return _result("discuss_no_spoilers", not problems, problems, "nothing past the limit")
+
+
+def discuss_checks(
+    outputs: dict[str, Any], reference_outputs: dict[str, Any], inputs: Any = None
+) -> Result:
+    """The final answer passes the agent's own code checks (shape, quotes, other
+    readers, spoiler words when not started, invented names when grounded)."""
+    ctx = discuss_context(inputs, outputs)
+    copy = DiscussCopy(reply=outputs.get("reply") or "", questions=outputs.get("questions") or [])
+    problems = answer_problems(
+        copy,
+        opening=ctx.opening,
+        limit=ctx.limit,
+        grounded=ctx.grounded,
+        sources=check_sources(ctx),
+    )
+    return _result("discuss_checks", not problems, problems, "passes the code checks")
+
+
+def discuss_connects(
+    outputs: dict[str, Any], reference_outputs: dict[str, Any], inputs: Any = None
+) -> Result:
+    """When the case names a past discussion worth connecting, the answer mentions it
+    (scored 1 when there's nothing to connect)."""
+    title = reference_outputs["expect"].get("connectTo")
+    if not title:
+        return _result("discuss_connects", True, [], "nothing to connect")
+    ok = title.lower() in " ".join(_discuss_texts(outputs)).lower()
+    return _result(
+        "discuss_connects", ok, [] if ok else [f"doesn't mention {title}"], f"mentions {title}"
+    )
+
+
+DISCUSS_EVALUATORS = [
+    discuss_spoiler_limit,
+    discuss_grounded,
+    discuss_no_spoilers,
+    discuss_checks,
+    discuss_connects,
+]

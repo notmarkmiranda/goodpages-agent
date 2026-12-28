@@ -54,3 +54,29 @@ def test_setup_online_evals_dry_run_changes_nothing(capsys, monkeypatch) -> None
     out = capsys.readouterr().out
     assert "goodpages-raven-" in out and "goodpages-review" in out
     assert "feedback.code_pick_rules.score:<1" in out
+
+
+def test_discuss_request_and_show(example) -> None:
+    from scripts.discuss_test import discuss_request, show
+
+    book_id = example("agent-discuss-open-request")["bookId"]
+    assert discuss_request(book_id, None) == example("agent-discuss-open-request")
+    message = example("agent-discuss-request")["message"]
+    assert discuss_request(book_id, message) == example("agent-discuss-request")
+    printed = "\n".join(show(example("agent-discuss-response")))
+    assert "Spoiler limit: 42%" in printed and "Grounded: False" in printed
+    assert "Trace id: 1d2e3f40" in printed
+    shown = show({**example("agent-discuss-response"), "questions": ["Why?", "How?"]})
+    assert "  2. How?" in shown
+
+
+def test_discuss_eval_dry_run_with_the_fake_model(capsys) -> None:
+    import asyncio
+
+    from scripts.discuss_eval import FakeAssess, FakeWriter, dry_run, local_examples
+
+    writer = FakeWriter()
+    assert asyncio.run(dry_run(local_examples(), FakeAssess(), writer)) == 0
+    out = capsys.readouterr().out
+    assert "16 examples, 0 with a failing evaluator" in out
+    assert "checks after_retry" in out and "checks first_try" in out
