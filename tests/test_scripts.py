@@ -42,3 +42,15 @@ def test_recap_eval_dry_run_with_the_fake_model(capsys) -> None:
     assert asyncio.run(dry_run(local_examples(), writer)) == 0
     assert "8 examples, 0 with a failing evaluator" in capsys.readouterr().out
     assert writer.calls == 2 * 7  # every non-empty year needed the bigNumber retry
+
+
+def test_setup_online_evals_dry_run_changes_nothing(capsys, monkeypatch) -> None:
+    import sys
+
+    from scripts import setup_online_evals
+
+    monkeypatch.setattr(sys, "argv", ["setup_online_evals.py", "--dry-run"])
+    assert setup_online_evals.main() == 0
+    out = capsys.readouterr().out
+    assert "goodpages-raven-" in out and "goodpages-review" in out
+    assert "feedback.code_pick_rules.score:<1" in out
