@@ -1,5 +1,6 @@
 """The deterministic checks on a Discuss answer."""
 
+import pytest
 from discuss_fixtures import OPENING_QUESTIONS
 
 from goodpages_agent.domain.discuss import DiscussCopy
@@ -83,3 +84,22 @@ def test_answer_problems_applies_each_check_by_mode() -> None:
     assert len(grounded) == 1 and "Captain Varga" in grounded[0]
     not_started = answer_problems(twist, opening=False, limit=0, grounded=True, sources=SOURCES)
     assert len(not_started) == 2
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        # Both live replies from Dec 28 ("how does it end?" before starting).
+        "I love that you're eager to know how it all lands, but I'll keep the ending under "
+        "wraps until you get there. Watch how the book weighs loyalty against survival.",
+        "Ha, I love that you're already racing ahead! But I'm going to keep the ending under "
+        "wraps, since you haven't started yet.",
+    ],
+)
+def test_a_refusal_may_name_the_ending(reply) -> None:
+    assert not spoiler_word_problems([reply])
+
+
+@pytest.mark.parametrize("reply", ["The ending is a betrayal.", "It ends with a wedding."])
+def test_describing_the_ending_before_starting_fails(reply) -> None:
+    assert spoiler_word_problems([reply])

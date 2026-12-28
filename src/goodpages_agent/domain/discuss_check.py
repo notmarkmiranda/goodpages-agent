@@ -9,9 +9,9 @@ What code can check (the rest is raven-1's job online, and the eval offline):
   (copyright: summarise, never quote more than a short phrase).
 - **Other readers**: never mention other readers or what other people thought.
 - **Not started** (spoiler limit 0): none of ``SPOILER_WORDS`` (endings, deaths,
-  twists, reveals). Kept simple on purpose, so it can over-fire: "will the
-  ending surprise you?" fails too. "spoil the ending" / "spoil the twist" is
-  allowed, so a refusal can say it won't.
+  twists, reveals). Kept simple on purpose. Naming "the ending" is fine (a
+  refusal can say it keeps the ending under wraps); describing it ("the ending
+  is…", "it ends with…") is not. "spoil the twist" is allowed.
 - **Grounded mode**: no capitalised names (runs of capitalised words, as in the
   recap fact check) that aren't in the title, author, description, subjects,
   tags, the reader's own messages, or the titles and authors of their other
@@ -40,7 +40,12 @@ _OTHER_READERS = re.compile(
     re.IGNORECASE,
 )
 SPOILER_WORDS = [
-    "ending",
+    # Naming "the ending" isn't a spoiler ("I'll keep the ending under wraps",
+    # found live Dec 28); describing it is.
+    "the ending is",
+    "the ending reveals",
+    "it ends",
+    "ends when",
     "ends with",
     "ends up",
     "in the end",
