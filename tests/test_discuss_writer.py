@@ -205,3 +205,92 @@ def test_prompt_states_the_mode_and_task() -> None:
     ctx = DiscussContext(book=book(), limit=42, grounded=True, message=None)
     prompt = build_prompt(ctx)
     assert "Mode: GROUNDED" in prompt and "3 to 5 book club questions" in prompt
+
+
+# --- Check-ins ----------------------------------------------------------------------------
+
+
+def saved(limit: float | None, said: str = "Excited to start, I've heard it's intense.") -> list:
+    agent = DiscussMessage(
+        role="agent",
+        text="You haven't started it yet, so no spoilers. What drew you to it?",
+        at="2026-12-20T10:00:00Z",
+        questions=OPENING_QUESTIONS,
+        spoiler_limit_percent=limit,
+        grounded=False,
+    )
+    return [agent, msg("reader", said)]
+
+
+CHECK_IN = "You've started since we last talked, and you're a little way in now."
+
+
+def test_null_message_with_a_saved_discussion_is_a_check_in() -> None:
+    writer = write(answer(CHECK_IN, OPENING_QUESTIONS[:2]))
+    result, _ = run(book(percent=30), writer, history=saved(0))
+    assert result.outcome == "first_try" and result.response.questions == OPENING_QUESTIONS[:2]
+    assert result.response.spoiler_limit_percent == 30
+    prompt = writer.prompts[0][1]
+    assert "Task: check in" in prompt and "Task: open the discussion" not in prompt
+    assert "Last time you talked, they hadn't started the book." in prompt
+    assert "spoiler limit: 30%" in prompt and "2 or 3 fresh book club questions" in prompt
+    assert "Excited to start" in prompt  # what they said before, as data
+    assert "Kind: check-in (previous limit 0% -> new limit 30%)" in result.note
+    assert result.note.startswith("Discuss reply. Spoiler limit: 30%")
+
+
+def test_previous_limit_comes_from_the_last_agent_message() -> None:
+    writer = write(answer("You've finished: the whole book is open now.", OPENING_QUESTIONS))
+    result, _ = run(FINISHED, writer, history=saved(40))
+    assert "they were 40% of the way through" in writer.prompts[0][1]
+    assert "previous limit 40% -> new limit 100%" in result.note
+    assert result.response.spoiler_limit_percent == 100
+
+
+def test_a_check_in_without_a_saved_previous_limit_still_works() -> None:
+    writer = write(answer(CHECK_IN, OPENING_QUESTIONS[:2]))
+    result, _ = run(book(), writer, history=saved(None))
+    assert result.outcome == "first_try"
+    assert "progress then wasn't saved" in writer.prompts[0][1]
+    assert "Kind: check-in (previous limit unknown -> new limit 42%)" in result.note
+
+
+def test_check_in_with_too_many_questions_is_retried() -> None:
+    writer = write(answer(CHECK_IN, OPENING_QUESTIONS * 2), answer(CHECK_IN, OPENING_QUESTIONS))
+    result, _ = run(book(), writer, history=saved(0))
+    assert result.outcome == "after_retry"
+    assert "a check-in needs 2 to 3" in writer.prompts[1][1]
+
+
+def test_check_in_fallback_acknowledges_the_move() -> None:
+    bad = answer("Hi!")
+    result, _ = run(book(percent=30), write(bad, bad), history=saved(0))
+    assert result.outcome == "fallback"
+    assert result.response.reply.startswith("You've started The Left Hand of Darkness since")
+    assert 2 <= len(result.response.questions) <= 3
+
+
+def test_follow_up_with_history_is_not_a_check_in() -> None:
+    writer = write(answer("That fits. What else stood out?"))
+    result, _ = run(book(), writer, message="Loved it so far.", history=saved(0))
+    assert "Task: reply to the reader's newest message" in writer.prompts[0][1]
+    assert "Last time you talked" not in writer.prompts[0][1]
+    assert "Kind: follow-up." in result.note
+
+
+def test_long_opening_reply_is_retried_then_falls_back_short() -> None:
+    long = answer("word " * 50, OPENING_QUESTIONS)
+    result, _ = run(book(), write(long, long))
+    assert result.outcome == "fallback"
+    assert "opening reply is 50 words" in result.problems[0]
+    assert len(result.response.reply.split()) <= 45
+    assert 3 <= len(result.response.questions) <= 5
+    assert "Kind: opening." in result.note
+
+
+def test_opening_prompt_asks_for_a_short_intro() -> None:
+    writer = write(answer(INTRO, OPENING_QUESTIONS))
+    run(book(), writer)
+    prompt = writer.prompts[0][1]
+    assert "1 or 2 short sentences (under 40 words)" in prompt
+    assert "Don't recap the premise" in prompt and "Last time you talked" not in prompt

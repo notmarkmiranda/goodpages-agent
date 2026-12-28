@@ -6,6 +6,7 @@ import pytest
 from discuss_fixtures import BOOK_ID, FINISHED, NOT_STARTED, book
 
 from goodpages_agent.domain import discuss as d
+from goodpages_agent.domain.types import DiscussMessage
 
 
 def test_parse_opening_and_follow_up_requests(example) -> None:
@@ -95,8 +96,63 @@ def test_fallback_skips_odd_subjects() -> None:
 
 
 def test_fallback_reply_opens_with_the_limit() -> None:
-    assert "haven't started" in d.fallback_reply(NOT_STARTED, 0, opening=True)
-    assert "another way" in d.fallback_reply(book(), 42, opening=False)
+    assert "haven't started" in d.fallback_reply(NOT_STARTED, 0, mode="opening")
+    assert "another way" in d.fallback_reply(book(), 42, mode="follow_up")
+
+
+def msg(role: str, text: str = "Hi?", limit: float | None = None) -> DiscussMessage:
+    return DiscussMessage(
+        role=role, text=text, at="2026-12-28T10:00:00Z", spoiler_limit_percent=limit
+    )
+
+
+def test_mode_routing() -> None:
+    history = [msg("agent", limit=0), msg("reader")]
+    assert d.discuss_mode(None, []) == "opening"
+    assert d.discuss_mode(None, history) == "check_in"
+    assert d.discuss_mode("Thoughts?", history) == "follow_up"
+    assert d.discuss_mode("Thoughts?", []) == "follow_up"
+
+
+def test_previous_limit_is_the_last_agent_messages() -> None:
+    history = [msg("agent", limit=10), msg("reader"), msg("agent", limit=42.9), msg("reader")]
+    assert d.previous_limit(history) == 42
+    assert d.previous_limit([msg("agent", limit=0)]) == 0
+    # the last agent message was saved without one (before Dec 28): unknown, not an older one
+    assert d.previous_limit([msg("agent", limit=10), msg("agent")]) is None
+    assert d.previous_limit([msg("reader")]) is None
+    assert d.previous_limit([]) is None
+
+
+def test_check_in_sentence_says_the_move_in_words() -> None:
+    started = d.check_in_sentence(book(percent=30), 0, 30)
+    assert started.startswith("You've started The Left Hand of Darkness since we last talked")
+    assert "a little way into" in started
+    on = d.check_in_sentence(book(), 10, 42)
+    assert "since we last talked" in on and "about halfway through" in on
+    assert "since we last talked" in d.check_in_sentence(book(), None, 42)
+    done = d.check_in_sentence(FINISHED, 40, 100)
+    assert done.endswith("the whole book is open now.")
+    for text in [started, on, done]:
+        assert "%" not in text
+
+
+def test_fallback_per_mode() -> None:
+    opening = d.fallback_reply(book(), 42, "opening")
+    assert "about halfway" in opening and "another way" not in opening
+    check_in = d.fallback_reply(FINISHED, 100, "check_in", 40)
+    assert "whole book is open now" in check_in
+    assert 2 <= len(d.fallback_questions(book(), 42, "check_in")) <= 3
+    assert "since we last talked" in d.fallback_questions(book(), 42, "check_in")[0]
+    for limit in [0, 42, 100]:
+        assert 2 <= len(d.fallback_questions(book(), limit, "check_in")) <= 3
+
+
+@pytest.mark.parametrize("limit", [0, 42, 100])
+def test_fallback_opening_is_short_even_with_a_long_title(limit) -> None:
+    long_title = book(title="A Very Long Title " * 10)
+    reply = d.fallback_reply(long_title, limit, "opening")
+    assert len(reply.split()) <= d.MAX_OPENING_WORDS
 
 
 @pytest.mark.parametrize("reason", list(d.UNAVAILABLE_REPLIES))

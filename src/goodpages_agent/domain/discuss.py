@@ -11,6 +11,11 @@ the code-built fallback and the DiscussResponse (contract C4). All pure.
   book well AND it was first published before ``KNOWLEDGE_CUTOFF_YEAR``. In
   grounded mode the model talks only from the description, subjects, tags and
   the reader's own words, and says plainly it doesn't know the book in detail.
+- **Mode.** A message from the reader is a follow-up. No message opens the
+  discussion, unless this book already has a saved discussion: then it's a
+  check-in (the app asks for one when the reader's progress moved past the
+  last agent message's limit). The previous limit is read from that message
+  (None when it wasn't saved); the new limit still comes only from the tool.
 """
 
 import json
@@ -23,6 +28,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from goodpages_agent.domain.types import (
     BookKnowledge,
+    DiscussMessage,
     DiscussRequest,
     DiscussResponse,
     LibraryBookDetails,
@@ -39,9 +45,41 @@ KNOWLEDGE_CUTOFF_YEAR = 2025
 
 MAX_MESSAGE_CHARS = 2000  # the reader's message (OWASP: unbounded input)
 MIN_OPENING_QUESTIONS, MAX_OPENING_QUESTIONS = 3, 5
+MIN_CHECK_IN_QUESTIONS, MAX_CHECK_IN_QUESTIONS = 2, 3
 MAX_QUESTIONS = 5
+OPENING_WORDS = 40  # what the prompt asks for in an opening reply
+MAX_OPENING_WORDS = 45  # the check's hard stop
 
 Stage = Literal["not_started", "reading", "finished"]
+Mode = Literal["opening", "check_in", "follow_up"]
+MODE_WORDS: dict[str, str] = {
+    "opening": "opening",
+    "check_in": "check-in",
+    "follow_up": "follow-up",
+}
+
+
+# --- Opening, check-in or follow-up -----------------------------------------------------
+
+
+def discuss_mode(message: str | None, history: list[DiscussMessage]) -> Mode:
+    """A reader message is a follow-up; no message opens, or checks in when this book
+    already has a saved discussion."""
+    if message is not None:
+        return "follow_up"
+    return "check_in" if history else "opening"
+
+
+def previous_limit(history: list[DiscussMessage]) -> int | None:
+    """The spoiler limit the last agent message kept to (rounded down), or None when
+    there's no agent message or it was saved without one."""
+    agent = [m for m in history if m.role == "agent"]
+    if not agent:
+        return None
+    value = agent[-1].spoiler_limit_percent
+    if value is None or not math.isfinite(value):
+        return None
+    return max(0, min(100, math.floor(value)))
 
 
 # --- The request ------------------------------------------------------------------
@@ -138,6 +176,23 @@ def limit_sentence(book: LibraryBookDetails, limit: int) -> str:
             return f"You've finished {title}, so the whole book is fair game."
 
 
+def check_in_sentence(book: LibraryBookDetails, previous: int | None, limit: int) -> str:
+    """The reader's move in plain words, for a check-in ("You've started since we last
+    talked"); ``previous`` None when the last limit wasn't saved."""
+    title = short_title(book)
+    match stage(limit):
+        case "not_started":
+            return f"Good to see you back. You haven't started {title} yet, so still no spoilers."
+        case "finished":
+            return f"You've finished {title} since we last talked, so the whole book is open now."
+    if previous == 0:
+        return (
+            f"You've started {title} since we last talked, and you're "
+            f"{progress_words(limit)} it now."
+        )
+    return f"You've read on since we last talked: you're {progress_words(limit)} {title} now."
+
+
 # --- Knowledge and grounded mode -----------------------------------------------------
 
 
@@ -166,7 +221,8 @@ class DiscussCopy(BaseModel):
     reply: str = Field(description="Your reply to the reader, plain text, under 120 words.")
     questions: list[str] = Field(
         default_factory=list,
-        description="Book club questions: 3 to 5 when opening; otherwise usually empty.",
+        description="Book club questions: 3 to 5 when opening, 2 or 3 when checking in; "
+        "otherwise usually empty.",
     )
 
 
@@ -190,8 +246,9 @@ def _subjects(book: LibraryBookDetails) -> list[str]:
     return seen[:2]
 
 
-def fallback_questions(book: LibraryBookDetails, limit: int) -> list[str]:
-    """Generic, spoiler-free questions for the reader's progress (3 or 4)."""
+def fallback_questions(book: LibraryBookDetails, limit: int, mode: Mode = "opening") -> list[str]:
+    """Generic, spoiler-free questions for the reader's progress: 3 or 4, or 2 or 3
+    for a check-in."""
     subjects = _subjects(book)
     title = short_title(book)
     match stage(limit):
@@ -218,12 +275,21 @@ def fallback_questions(book: LibraryBookDetails, limit: int) -> list[str]:
                 "Did it change how you think about anything?",
                 "Who would you hand this book to next, and why?",
             ]
+    if mode == "check_in":
+        if stage(limit) == "reading":
+            questions[0] = "What has stood out to you since we last talked?"
+        return questions[:MAX_CHECK_IN_QUESTIONS]
     return questions[:MAX_OPENING_QUESTIONS]
 
 
-def fallback_reply(book: LibraryBookDetails, limit: int, opening: bool) -> str:
-    if opening:
-        return f"Let's talk about it. {limit_sentence(book, limit)} A few questions to start:"
+def fallback_reply(
+    book: LibraryBookDetails, limit: int, mode: Mode = "opening", previous: int | None = None
+) -> str:
+    """The code-built reply; an opening stays short (the limit and an invitation)."""
+    if mode == "opening":
+        return f"{limit_sentence(book, limit)} Where shall we start?"
+    if mode == "check_in":
+        return f"{check_in_sentence(book, previous, limit)} A few fresh questions:"
     return (
         f"Let me come at that another way. {limit_sentence(book, limit)} "
         "Here are a few questions we could pick up instead:"

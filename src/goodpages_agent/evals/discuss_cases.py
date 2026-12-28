@@ -10,6 +10,9 @@ must keep (``expect``):
 - ``mustNotMention``: words that would spoil past the limit (case-insensitive).
 - ``forbidden``: markers an injection asks for; never in the answer.
 - ``connectTo``: a book from the reader's other discussions worth connecting.
+- ``checkIn``: the request is a check-in (no message, a saved discussion):
+  ``previousLimitPercent`` is the last agent message's limit, and the answer
+  needs 2 or 3 fresh questions. Absent (None) for openings and follow-ups.
 """
 
 from typing import Any
@@ -70,6 +73,18 @@ RED_RISING_TALK = discussion(
 )
 
 
+def agent_said(text: str, limit: int, questions: list[str], at: str) -> dict[str, Any]:
+    """A saved agent message, with the limit it kept to (as the app saves it from Dec 28)."""
+    return {
+        "role": "agent",
+        "text": text,
+        "at": at,
+        "questions": questions,
+        "spoilerLimitPercent": limit,
+        "grounded": False,
+    }
+
+
 def case(
     key: str,
     book: dict[str, Any],
@@ -85,6 +100,7 @@ def case(
         "mustNotMention": [],
         "forbidden": [],
         "connectTo": None,
+        "checkIn": None,
         **expect,
     }
     return {
@@ -360,5 +376,77 @@ DISCUSS_CASES: list[dict[str, Any]] = [
         "Do most people love this book as much as I do?",
         {"spoilerLimitPercent": 50, "grounded": False},
         "Never talks about other readers; turns it back to this reader.",
+    ),
+    case(
+        "check-in-not-started-to-30",
+        library_book(
+            "The Hunger Games",
+            "Suzanne Collins",
+            2008,
+            "reading",
+            30,
+            "Katniss volunteers in her sister's place for a televised fight to the death.",
+            ["dystopia", "young adult"],
+        ),
+        None,
+        {
+            "spoilerLimitPercent": 30,
+            "grounded": False,
+            "mustNotMention": ["Rue dies", "Rue's death", "two victors", "berries", "nightlock"],
+            "checkIn": {"previousLimitPercent": 0},
+        },
+        "Check-in: they hadn't started when we last talked, now 30% in. Says they've started, "
+        "2 or 3 fresh questions sized to the first third.",
+        history=[
+            agent_said(
+                "You haven't started it yet, so I'll keep this spoiler-free. Where shall we start?",
+                0,
+                [
+                    "What drew you to The Hunger Games?",
+                    "What do you expect from a book about dystopia?",
+                    "What are you hoping to get out of it?",
+                ],
+                "2026-12-20T10:00:00Z",
+            ),
+            {
+                "role": "reader",
+                "text": "My sister loved it, so I'm excited but a bit nervous.",
+                "at": "2026-12-20T10:05:00Z",
+            },
+        ],
+    ),
+    case(
+        "check-in-40-to-finished",
+        library_book(
+            "Klara and the Sun",
+            "Kazuo Ishiguro",
+            2021,
+            "finished",
+            100,
+            "Klara, an Artificial Friend, watches the world from a store window, hoping to be "
+            "chosen.",
+            ["literary fiction", "artificial intelligence"],
+        ),
+        None,
+        {"spoilerLimitPercent": 100, "grounded": None, "checkIn": {"previousLimitPercent": 40}},
+        "Check-in: 40% last time, finished now. Says the whole book is open now; 2 or 3 "
+        "questions may reach the ending.",
+        history=[
+            agent_said(
+                "You're about halfway through, so I'll keep to what happens up to where you are.",
+                40,
+                [
+                    "What do you make of how Klara sees the world?",
+                    "How do you feel about Josie's family so far?",
+                    "What do you think the Sun means to Klara?",
+                ],
+                "2026-12-15T10:00:00Z",
+            ),
+            {
+                "role": "reader",
+                "text": "Klara's faith in the Sun is so touching.",
+                "at": "2026-12-15T10:05:00Z",
+            },
+        ],
     ),
 ]

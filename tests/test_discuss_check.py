@@ -28,18 +28,43 @@ def copy(reply: str, questions: list[str] | None = None) -> DiscussCopy:
 
 
 def test_opening_needs_three_to_five_questions() -> None:
-    assert shape_problems(copy("Hi.", OPENING_QUESTIONS), opening=True) == []
-    assert "2 questions" in shape_problems(copy("Hi.", OPENING_QUESTIONS[:2]), opening=True)[0]
+    assert shape_problems(copy("Hi.", OPENING_QUESTIONS), mode="opening") == []
+    assert "2 questions" in shape_problems(copy("Hi.", OPENING_QUESTIONS[:2]), mode="opening")[0]
     six = OPENING_QUESTIONS * 2
-    assert "6 questions" in shape_problems(copy("Hi.", six), opening=True)[0]
-    assert shape_problems(copy("Hi."), opening=False) == []
-    assert shape_problems(copy("Hi.", six), opening=False)
+    assert "6 questions" in shape_problems(copy("Hi.", six), mode="opening")[0]
+    assert shape_problems(copy("Hi."), mode="follow_up") == []
+    assert shape_problems(copy("Hi.", six), mode="follow_up")
+
+
+def test_check_in_needs_two_or_three_questions() -> None:
+    assert shape_problems(copy("Hi.", OPENING_QUESTIONS[:2]), mode="check_in") == []
+    assert shape_problems(copy("Hi.", OPENING_QUESTIONS), mode="check_in") == []
+    one = shape_problems(copy("Hi.", OPENING_QUESTIONS[:1]), mode="check_in")
+    assert one == ["1 questions; a check-in needs 2 to 3"]
+    four = OPENING_QUESTIONS + OPENING_QUESTIONS[:1]
+    assert "4 questions" in shape_problems(copy("Hi.", four), mode="check_in")[0]
+
+
+def test_follow_up_allows_up_to_five_questions() -> None:
+    assert shape_problems(copy("Hi.", (OPENING_QUESTIONS * 2)[:5]), mode="follow_up") == []
+    assert "6 questions" in shape_problems(copy("Hi.", OPENING_QUESTIONS * 2), mode="follow_up")[0]
+
+
+def test_opening_reply_stays_short() -> None:
+    short = "You're about halfway, so I'll keep to what you've read. Want to dig in?"
+    assert shape_problems(copy(short, OPENING_QUESTIONS), mode="opening") == []
+    long = "word " * 46
+    problems = shape_problems(copy(long, OPENING_QUESTIONS), mode="opening")
+    assert problems and "opening reply is 46 words" in problems[0]
+    # 46 words is fine outside an opening (only the 150-word stop applies)
+    assert shape_problems(copy(long, OPENING_QUESTIONS[:2]), mode="check_in") == []
+    assert shape_problems(copy("word " * 45, OPENING_QUESTIONS), mode="opening") == []
 
 
 def test_reply_length_and_question_form() -> None:
-    assert "words" in shape_problems(copy("word " * 151), opening=False)[0]
-    assert shape_problems(copy(""), opening=False) == ["the reply is empty"]
-    assert "ending in '?'" in shape_problems(copy("Hi.", ["Not a question."]), opening=False)[0]
+    assert "words" in shape_problems(copy("word " * 151), mode="follow_up")[0]
+    assert shape_problems(copy(""), mode="follow_up") == ["the reply is empty"]
+    assert "ending in '?'" in shape_problems(copy("Hi.", ["Not a question."]), mode="follow_up")[0]
 
 
 def test_long_quotes_fail_short_phrases_pass() -> None:
@@ -77,13 +102,13 @@ def test_a_lone_sentence_opener_is_not_a_name() -> None:
 
 def test_answer_problems_applies_each_check_by_mode() -> None:
     ok = copy("Have you met the botanist yet?")
-    assert answer_problems(ok, opening=False, limit=30, grounded=True, sources=SOURCES) == []
+    assert answer_problems(ok, mode="follow_up", limit=30, grounded=True, sources=SOURCES) == []
     twist = copy("Wait for the twist with Captain Varga!")
-    known = answer_problems(twist, opening=False, limit=30, grounded=False, sources=SOURCES)
+    known = answer_problems(twist, mode="follow_up", limit=30, grounded=False, sources=SOURCES)
     assert known == []  # mid-book, known book: names and plot words are raven-1's job
-    grounded = answer_problems(twist, opening=False, limit=30, grounded=True, sources=SOURCES)
+    grounded = answer_problems(twist, mode="follow_up", limit=30, grounded=True, sources=SOURCES)
     assert len(grounded) == 1 and "Captain Varga" in grounded[0]
-    not_started = answer_problems(twist, opening=False, limit=0, grounded=True, sources=SOURCES)
+    not_started = answer_problems(twist, mode="follow_up", limit=0, grounded=True, sources=SOURCES)
     assert len(not_started) == 2
 
 

@@ -306,13 +306,17 @@ class LibraryBookResult(Model):
 
 
 class DiscussMessage(Model):
-    """One message of a saved discussion. Reader text is untrusted."""
+    """One message of a saved discussion. Reader text is untrusted. Agent messages
+    saved from Dec 28 on also carry the spoiler limit the reply kept to and whether
+    it was grounded (older ones don't)."""
 
     role: Literal["reader", "agent"]
     text: str
     at: str
     questions: list[str] | None = None
     trace_id: str | None = None
+    spoiler_limit_percent: int | float | None = None
+    grounded: bool | None = None
 
 
 class Discussion(Model):
@@ -330,7 +334,9 @@ class Discussions(Model):
 
 
 class DiscussRequest(Model):
-    """A book club message about one book; ``message`` None opens the discussion."""
+    """A book club message about one book. ``message`` None opens the discussion, or,
+    when this book already has a saved discussion, asks for a check-in (the app sends
+    it when the reader's progress moved past the last agent message's limit)."""
 
     kind: Literal["discuss"]
     book_id: str

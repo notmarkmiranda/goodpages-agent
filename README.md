@@ -75,9 +75,9 @@ uv run python scripts/recap_eval.py              # real model, LangSmith experim
 ## Discuss test and eval
 
 ```bash
-uv run python scripts/discuss_test.py --book-id <reading.books id>                    # open
+uv run python scripts/discuss_test.py --book-id <reading.books id>                    # open (or check in)
 uv run python scripts/discuss_test.py --book-id <id> --message "The narrator feels distant."
-uv run python scripts/discuss_eval.py --dry-run --fake --local   # 16 cases, scripted model
+uv run python scripts/discuss_eval.py --dry-run --fake --local   # 18 cases, scripted model
 uv run python scripts/discuss_eval.py              # real model, LangSmith experiment "discuss-v1-..."
 ```
 
@@ -88,9 +88,14 @@ uv run python scripts/discuss_eval.py              # real model, LangSmith exper
 1. **Read** (code): the book with the reader's progress (`get_library_book`), this book's saved discussion and a few recent discussions of other books (`get_discussions`), as the reader.
 2. **Spoiler limit** (code): finished = the whole book, Up next = 0 (premise, themes to watch for, the author's other work), otherwise the logged percent. A percent in the reader's message is ignored.
 3. **Knowledge** (one small model call): how well the model knows this exact book (well / some / none). **Grounded mode** (code) when it isn't "well" or the book was first published in or after `KNOWLEDGE_CUTOFF_YEAR` (2025): the model says it doesn't know the book in detail and talks only from the description, subjects and the reader's own words.
-4. **Reply** (one model call): a warm, short reply; when opening, an intro naming the limit plus 3 to 5 book club questions. It can connect to the reader's other discussions, never to other readers. No long quotes.
-5. **Check** (code): length, question count, long quotes, "other readers", spoiler words for a book not started, and in grounded mode names that aren't in the description or the reader's words. One retry naming the problems, then a code-built fallback (the limit in plain words and spoiler-free questions from the book's subjects).
-6. **Answer** (code): the DiscussResponse, with the run id as the trace id. AI off, signed out or a book that isn't yours gives a polite "Discuss isn't available" reply.
+4. **Reply** (one model call), in one of three modes:
+   - **Opening** (no message, nothing saved for this book): 1 or 2 short sentences (under ~40 words) naming how far it can go and inviting the reader in, no premise recap, plus 3 to 5 book club questions.
+   - **Check-in** (no message, but this book has a saved discussion: the app asks for one when the reader's progress moved past the last agent message's `spoilerLimitPercent`): 1 or 2 sentences acknowledging the move in plain words ("You've started since we last talked", "You've finished, the whole book is open now"), lightly referring to what they said before, plus 2 or 3 fresh questions sized to the new progress. The previous limit is read from the last agent message (unknown when it wasn't saved); the new limit still comes only from `get_library_book`.
+   - **Follow-up** (a reader message): a warm, short reply, questions only if asked.
+
+   It can connect to the reader's other discussions, never to other readers. No long quotes.
+5. **Check** (code): length (an opening at most 45 words), question count (opening 3 to 5, check-in 2 or 3, follow-up at most 5), long quotes, "other readers", spoiler words for a book not started, and in grounded mode names that aren't in the description or the reader's words. One retry naming the problems, then a code-built fallback for the mode (the limit, or the check-in sentence, in plain words and spoiler-free questions from the book's subjects).
+6. **Answer** (code): the DiscussResponse, with the run id as the trace id. The run's closing message names the mode (and, for a check-in, previous limit -> new limit) for raven-1. AI off, signed out or a book that isn't yours gives a polite "Discuss isn't available" reply.
 
 ## Online evals and the review queue
 

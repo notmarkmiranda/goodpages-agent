@@ -80,9 +80,20 @@ def invoke(agent, content, run_id=RUN_ID, config=None, token=TOKEN):
     )
 
 
+def no_saved_discussion(example):
+    """get_discussions with nothing saved for this book (an opening); other books as usual."""
+    recent = example("mcp-get-discussions")
+    return lambda args: {"discussions": []} if "bookId" in args else recent
+
+
 @pytest.fixture
 def server(example, monkeypatch) -> FakeGoodPages:
-    fake = FakeGoodPages({**example_outputs(example), "get_book": night_circus})
+    outputs = {
+        **example_outputs(example),
+        "get_book": night_circus,
+        "get_discussions": no_saved_discussion(example),
+    }
+    fake = FakeGoodPages(outputs)
     monkeypatch.setattr(goodpages, "make_client", fake.client_factory())
     return fake
 
@@ -123,8 +134,32 @@ def test_an_opening_returns_a_discuss_response(server, feedback_poster) -> None:
     )
     assert len(model.seen) == 2
     assert "Spoiler limit: 42%" in out["messages"][-1].content
+    assert "Kind: opening." in out["messages"][-1].content
     (posted,) = feedback_poster.items
     assert (posted.key, posted.run_id, posted.score) == ("code_discuss_checks", RUN_ID, 1)
+
+
+def test_null_message_on_a_saved_discussion_is_a_check_in(
+    example, monkeypatch, feedback_poster
+) -> None:
+    """The contract's saved discussion kept to 42%; the reader is now at 60%."""
+    found = example("mcp-get-library-book")
+    found = {"book": {**found["book"], "percent": 60}}
+    outputs = {**example_outputs(example), "get_library_book": found}
+    monkeypatch.setattr(goodpages, "make_client", FakeGoodPages(outputs).client_factory())
+    check_in = "You're well into it now since we last talked."
+    agent, model, _ = build(
+        discuss_replies=[knowledge_reply("well"), discuss_reply(check_in, OPENING_QUESTIONS[:2])]
+    )
+    out = invoke(agent, OPEN)
+    response = out["structured_response"]
+    assert response["reply"] == check_in and response["spoilerLimitPercent"] == 60
+    assert response["questions"] == OPENING_QUESTIONS[:2]
+    prompt = model.seen[1][-1].content
+    assert "Task: check in" in prompt and "they were 42% of the way through" in prompt
+    note = out["messages"][-1].content
+    assert "Kind: check-in (previous limit 42% -> new limit 60%)" in note
+    assert feedback_poster.items[0].score == 1
 
 
 def test_a_follow_up_retry_scores_a_half(server, feedback_poster) -> None:

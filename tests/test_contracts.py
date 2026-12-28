@@ -62,3 +62,8 @@ def test_discuss_examples_parse_as_domain_types() -> None:
     assert book.status == "reading" and book.percent == 42
     saved = t.Discussions.model_validate(load("mcp-get-discussions")).discussions
     assert [m.role for m in saved[0].messages] == ["agent", "reader"]
+    agent, reader = saved[0].messages
+    assert agent.spoiler_limit_percent == 42 and agent.grounded is False
+    assert reader.spoiler_limit_percent is None and reader.grounded is None
+    wire = agent.model_dump(by_alias=True, exclude_none=True)
+    assert wire["spoilerLimitPercent"] == 42 and wire["grounded"] is False

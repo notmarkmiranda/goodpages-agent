@@ -3,8 +3,10 @@ retry prompt can name.
 
 What code can check (the rest is raven-1's job online, and the eval offline):
 
-- **Shape**: a reply, under ``MAX_WORDS`` words; 3 to 5 questions when opening,
-  at most 5 otherwise; each question one short line ending in "?".
+- **Shape**: a reply, under ``MAX_WORDS`` words (an opening at most
+  ``MAX_OPENING_WORDS``: a short intro, the substance goes in the questions);
+  3 to 5 questions when opening, 2 or 3 when checking in, at most 5 in a
+  follow-up; each question one short line ending in "?".
 - **Quotes**: nothing in quotation marks longer than ``MAX_QUOTE_WORDS`` words
   (copyright: summarise, never quote more than a short phrase).
 - **Other readers**: never mention other readers or what other people thought.
@@ -22,10 +24,15 @@ import re
 from collections.abc import Iterable
 
 from goodpages_agent.domain.discuss import (
+    MAX_CHECK_IN_QUESTIONS,
     MAX_OPENING_QUESTIONS,
+    MAX_OPENING_WORDS,
     MAX_QUESTIONS,
+    MIN_CHECK_IN_QUESTIONS,
     MIN_OPENING_QUESTIONS,
+    OPENING_WORDS,
     DiscussCopy,
+    Mode,
 )
 from goodpages_agent.domain.numbers import MONTH_NAMES
 from goodpages_agent.domain.recap_check import capitalised_runs, strip_names
@@ -74,20 +81,32 @@ def _words(text: str) -> int:
     return len(_WORD.findall(text))
 
 
-def shape_problems(copy: DiscussCopy, opening: bool) -> list[str]:
+QUESTION_RANGE: dict[str, tuple[int, int]] = {
+    "opening": (MIN_OPENING_QUESTIONS, MAX_OPENING_QUESTIONS),
+    "check_in": (MIN_CHECK_IN_QUESTIONS, MAX_CHECK_IN_QUESTIONS),
+    "follow_up": (0, MAX_QUESTIONS),
+}
+
+
+def shape_problems(copy: DiscussCopy, mode: Mode) -> list[str]:
     problems = []
+    n = _words(copy.reply)
     if not copy.reply:
         problems.append("the reply is empty")
-    elif (n := _words(copy.reply)) > MAX_WORDS:
+    elif n > MAX_WORDS:
         problems.append(f"the reply is {n} words; keep it under 120")
-    count = len(copy.questions)
-    if opening and not MIN_OPENING_QUESTIONS <= count <= MAX_OPENING_QUESTIONS:
+    elif mode == "opening" and n > MAX_OPENING_WORDS:
         problems.append(
-            f"{count} questions; an opening needs {MIN_OPENING_QUESTIONS} to "
-            f"{MAX_OPENING_QUESTIONS}"
+            f"the opening reply is {n} words; keep it to 1 or 2 short sentences (under "
+            f"{OPENING_WORDS} words) and put the substance in the questions"
         )
-    if not opening and count > MAX_QUESTIONS:
-        problems.append(f"{count} questions; give at most {MAX_QUESTIONS}")
+    count = len(copy.questions)
+    low, high = QUESTION_RANGE[mode]
+    if mode == "follow_up" and count > high:
+        problems.append(f"{count} questions; give at most {high}")
+    elif mode != "follow_up" and not low <= count <= high:
+        kind = "an opening" if mode == "opening" else "a check-in"
+        problems.append(f"{count} questions; {kind} needs {low} to {high}")
     for q in copy.questions:
         if len(q) > MAX_QUESTION_CHARS or not q.endswith("?"):
             problems.append(f"question {q[:60]!r}: one short sentence ending in '?'")
@@ -164,14 +183,14 @@ def voice_problems(texts: Iterable[str]) -> list[str]:
 def answer_problems(
     copy: DiscussCopy,
     *,
-    opening: bool,
+    mode: Mode,
     limit: int,
     grounded: bool,
     sources: Iterable[str | None],
 ) -> list[str]:
     """Everything wrong with an answer; empty when it can be shown."""
     texts = [copy.reply, *copy.questions]
-    problems = shape_problems(copy, opening)
+    problems = shape_problems(copy, mode)
     problems += quote_problems(texts)
     problems += other_readers_problems(texts)
     problems += voice_problems(texts)

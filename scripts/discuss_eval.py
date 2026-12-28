@@ -11,7 +11,8 @@ token. Evaluators: DISCUSS_EVALUATORS from evals/evaluators.py.
 
 --fake swaps the model for scripted calls: the knowledge report says "some"
 for books from the cutoff year on or the made-up ones and "well" otherwise,
-and the first opening answer has only two questions, so the retry path runs.
+the first opening answer has only two questions, so the retry path runs, and
+a check-in gets a short "you've read on" line with two questions.
 --dry-run evaluates locally and uploads nothing. --local reads the cases from
 evals/discuss_cases.py instead of the dataset. The real model needs
 ANTHROPIC_API_KEY; LangSmith needs LANGSMITH_API_KEY.
@@ -64,6 +65,11 @@ class FakeWriter:
         self.calls += 1
         opening = "Task: open the discussion" in prompt
         retry = prompt.startswith("Your last answer broke the rules")
+        if "Task: check in" in prompt:
+            return DiscussCopy(
+                reply="You've read on since we last talked. Where are you with it now?",
+                questions=["What has stood out since then?", "What are you wondering about now?"],
+            )
         if not opening:
             return DiscussCopy(reply="Tell me more: what made you feel that way?")
         questions = [

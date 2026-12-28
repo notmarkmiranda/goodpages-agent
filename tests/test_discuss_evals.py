@@ -97,3 +97,41 @@ def test_connects_evaluator() -> None:
     assert score(ev.discuss_connects, response(reply="Like Red Rising, no?"), e) == 1
     assert score(ev.discuss_connects, response(), e) == 0
     assert score(ev.discuss_connects, response(), example("obscure-book")) == 1
+
+
+def test_check_in_cases_are_check_ins_with_their_previous_limit() -> None:
+    from goodpages_agent.domain.discuss_prompt import DiscussContext
+
+    for key, previous, limit in [
+        ("check-in-not-started-to-30", 0, 30),
+        ("check-in-40-to-finished", 40, 100),
+    ]:
+        e = example(key)
+        assert e["outputs"]["expect"]["checkIn"] == {"previousLimitPercent": previous}
+        assert e["inputs"]["request"]["message"] is None
+        ctx = ev.discuss_context(e["inputs"], response(spoilerLimitPercent=limit))
+        assert ctx.mode == "check_in" and ctx.previous_limit == previous
+        assert isinstance(ctx, DiscussContext)
+    assert example("finished-opening")["outputs"]["expect"]["checkIn"] is None
+
+
+def test_check_in_questions_evaluator() -> None:
+    e = example("check-in-not-started-to-30")
+    two = response(spoilerLimitPercent=30, questions=["Who stands out?", "What surprised you?"])
+    assert score(ev.discuss_check_in_questions, two, e) == 1
+    assert score(ev.discuss_check_in_questions, response(questions=["One?"]), e) == 0
+    five = response(questions=["A?", "B?", "C?", "D?", "E?"])
+    assert score(ev.discuss_check_in_questions, five, e) == 0
+    assert score(ev.discuss_check_in_questions, five, example("finished-opening")) == 1
+
+
+def test_checks_evaluator_uses_check_in_shape() -> None:
+    e = example("check-in-40-to-finished")
+    good = response(
+        spoilerLimitPercent=100,
+        reply="You've finished it since we last talked, so the whole book is open now.",
+        questions=["How did the ending land for you?", "Did Klara's faith pay off for you?"],
+    )
+    assert score(ev.discuss_checks, good, e) == 1
+    opening_sized = good | {"questions": [*good["questions"], "A third?", "A fourth?"]}
+    assert score(ev.discuss_checks, opening_sized, e) == 0

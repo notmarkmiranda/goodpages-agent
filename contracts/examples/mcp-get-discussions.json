@@ -15,7 +15,9 @@
 						"How has the cold shaped the people you have met?",
 						"Which idea about gender has surprised you most?"
 					],
-					"traceId": "1d2e3f40-3333-4c3c-9c00-000000000004"
+					"traceId": "1d2e3f40-3333-4c3c-9c00-000000000004",
+					"spoilerLimitPercent": 42,
+					"grounded": false
 				},
 				{
 					"role": "reader",

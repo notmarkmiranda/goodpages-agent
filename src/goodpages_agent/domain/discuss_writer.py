@@ -5,11 +5,13 @@ most three model calls.
    book (well / some / none). A failed call counts as "none".
 2. Code works out the spoiler limit (from the reader's progress, never their
    message) and grounded mode (domain/discuss.py).
-3. **Reply** (``write``): one call for the reply and questions.
+3. **Reply** (``write``): one call for the reply and questions, for an opening,
+   a check-in (no message, but this book has a saved discussion: the reader
+   has read on) or a follow-up.
 4. **Check** (domain/discuss_check.py). A failing answer gets ONE retry that
    names each problem; if that fails too (or the model gives nothing), the
-   reader gets the code-built fallback: the spoiler-limit intro and generic,
-   spoiler-free questions from the book's subjects.
+   reader gets the code-built fallback for the mode: the spoiler-limit intro
+   (or the check-in sentence) and generic, spoiler-free questions.
 
 ``assess`` and ``write`` are the model calls: (system prompt, user message) ->
 KnowledgeReport / DiscussCopy. The agent passes a chat model with structured
@@ -22,6 +24,7 @@ from collections.abc import Awaitable, Callable
 from goodpages_agent.domain.discuss import (
     AGENT_VERSION,
     MAX_QUESTIONS,
+    MODE_WORDS,
     DiscussCopy,
     DiscussRun,
     KnowledgeReport,
@@ -99,9 +102,14 @@ def run_note(ctx: DiscussContext, knowledge: str, response: DiscussResponse, out
         "reading": f"the reader is {ctx.limit}% through",
         "finished": "the reader has finished the book",
     }[stage(ctx.limit)]
-    mode = f"grounded: {'yes' if ctx.grounded else 'no'} (knowledge: {knowledge})"
+    grounded = f"grounded: {'yes' if ctx.grounded else 'no'} (knowledge: {knowledge})"
+    kind = f"Kind: {MODE_WORDS[ctx.mode]}"
+    if ctx.mode == "check_in":
+        before = "unknown" if ctx.previous_limit is None else f"{ctx.previous_limit}%"
+        kind += f" (previous limit {before} -> new limit {ctx.limit}%)"
     lines = [
-        f"Discuss reply. Spoiler limit: {ctx.limit}% ({where}). {mode}. Checks: {outcome}.",
+        f"Discuss reply. Spoiler limit: {ctx.limit}% ({where}). {kind}. {grounded}. "
+        f"Checks: {outcome}.",
         "",
         response.reply,
     ]
@@ -138,9 +146,7 @@ async def discuss(
     def problems_of(copy: DiscussCopy | None) -> list[str]:
         if copy is None:
             return ["you gave no answer"]
-        return answer_problems(
-            copy, opening=ctx.opening, limit=limit, grounded=grounded, sources=sources
-        )
+        return answer_problems(copy, mode=ctx.mode, limit=limit, grounded=grounded, sources=sources)
 
     copy = await _call(write, build_prompt(ctx))
     problems = problems_of(copy)
@@ -152,7 +158,8 @@ async def discuss(
         calls, outcome = 3, "after_retry"
     final_outcome: Outcome = outcome if not problems else "fallback"
     if problems or copy is None:
-        reply, questions = fallback_reply(book, limit, ctx.opening), fallback_questions(book, limit)
+        reply = fallback_reply(book, limit, ctx.mode, ctx.previous_limit)
+        questions = fallback_questions(book, limit, ctx.mode)
     else:
         reply, questions = copy.reply, copy.questions
 

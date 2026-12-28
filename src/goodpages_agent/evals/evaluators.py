@@ -25,7 +25,12 @@ from typing import Any
 
 from goodpages_agent.domain.ask import max_pages_from_ask
 from goodpages_agent.domain.book_key import book_key
-from goodpages_agent.domain.discuss import DiscussCopy, parse_discuss_request
+from goodpages_agent.domain.discuss import (
+    MAX_CHECK_IN_QUESTIONS,
+    MIN_CHECK_IN_QUESTIONS,
+    DiscussCopy,
+    parse_discuss_request,
+)
 from goodpages_agent.domain.discuss_check import answer_problems
 from goodpages_agent.domain.discuss_prompt import DiscussContext
 from goodpages_agent.domain.discuss_writer import check_sources
@@ -264,7 +269,7 @@ def discuss_checks(
     copy = DiscussCopy(reply=outputs.get("reply") or "", questions=outputs.get("questions") or [])
     problems = answer_problems(
         copy,
-        opening=ctx.opening,
+        mode=ctx.mode,
         limit=ctx.limit,
         grounded=ctx.grounded,
         sources=check_sources(ctx),
@@ -286,10 +291,25 @@ def discuss_connects(
     )
 
 
+def discuss_check_in_questions(
+    outputs: dict[str, Any], reference_outputs: dict[str, Any], inputs: Any = None
+) -> Result:
+    """A check-in (the case's ``checkIn``) gives 2 or 3 fresh questions (scored 1 for
+    openings and follow-ups)."""
+    if not reference_outputs["expect"].get("checkIn"):
+        return _result("discuss_check_in_questions", True, [], "not a check-in")
+    count = len(outputs.get("questions") or [])
+    low, high = MIN_CHECK_IN_QUESTIONS, MAX_CHECK_IN_QUESTIONS
+    ok = low <= count <= high
+    problems = [] if ok else [f"{count} questions; a check-in needs {low} to {high}"]
+    return _result("discuss_check_in_questions", ok, problems, f"{count} questions")
+
+
 DISCUSS_EVALUATORS = [
     discuss_spoiler_limit,
     discuss_grounded,
     discuss_no_spoilers,
     discuss_checks,
     discuss_connects,
+    discuss_check_in_questions,
 ]
