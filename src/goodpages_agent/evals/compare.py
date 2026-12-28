@@ -2,8 +2,9 @@
 
 scripts/compare_models.py runs the same pipeline once per model, each as its
 own LangSmith experiment under one shared prefix, then prints ``summary_table``
-over ``ModelSummary`` rows: code evaluator and judge averages, latency p50/p95,
-tokens and (when LangSmith has priced the runs) cost.
+over ``ModelSummary`` rows: code evaluator averages, judge pass rates (the judges
+answer pass 1 / fail 0), latency p50/p95, tokens and (when LangSmith has priced
+the runs) cost, then each model's most common judge fail reasons.
 
 For picks (ask, backtest) the pipeline is a local replay of the picks graph
 (scripts/picks_replay.py): the reader's data comes from the example's snapshot
@@ -13,11 +14,13 @@ can't be used: it runs one model.
 """
 
 import math
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
 from goodpages_agent.domain.book_key import book_key
+from goodpages_agent.evals.judges import fail_reasons_from_comment
 
 # The models compared, short name -> model id (one place; init_chat_model ids).
 MODELS: dict[str, str] = {
@@ -98,6 +101,7 @@ class ModelSummary:
     output_tokens: int = 0
     cost: float | None = None  # from LangSmith's own pricing, when it has it
     experiment: str = ""
+    fail_reasons: Counter[str] = field(default_factory=Counter)  # the judges' chips
 
     def add(
         self,
@@ -110,6 +114,7 @@ class ModelSummary:
         self.errors += bool(error)
         for r in results:
             self.scores.setdefault(r["key"], []).append(_number(r.get("score")))
+            self.fail_reasons.update(fail_reasons_from_comment(r.get("comment")))
         if latency is not None:
             self.latencies.append(latency)
         usage = usage or {}
@@ -130,13 +135,24 @@ def _fmt(value: float | None, digits: int = 2) -> str:
     return "-" if value is None else f"{value:.{digits}f}"
 
 
+def _pct(value: float | None) -> str:
+    return "-" if value is None else f"{value:.0%}"
+
+
+def top_fail_reasons(counts: Counter[str], limit: int = 3) -> str:
+    ranked = [f"{reason} {n}" for reason, n in counts.most_common(limit) if n]
+    return ", ".join(ranked) or "none"
+
+
 def summary_table(rows: list[ModelSummary], judge_keys: Iterable[str] = ()) -> str:
-    """A plain-text table: one row per model, one column per score key, then speed and cost."""
+    """A plain-text table: one row per model, one column per score key (code evaluator
+    averages; judge pass rates in %), then speed and cost; then, with judges, a "top fail
+    reasons" line per model."""
     judge_set = set(judge_keys)
     keys = sorted({k for r in rows for k in r.scores})
     code_keys = [k for k in keys if k not in judge_set]
     judged = [k for k in keys if k in judge_set]
-    header = ["model", "n", "err", *code_keys, *(f"{k} (judge)" for k in judged)]
+    header = ["model", "n", "err", *code_keys, *(f"{k} (judge pass)" for k in judged)]
     header += ["p50 s", "p95 s", "tokens in/out per ex", "cost $"]
     table = [header]
     for r in rows:
@@ -146,7 +162,8 @@ def summary_table(rows: list[ModelSummary], judge_keys: Iterable[str] = ()) -> s
                 r.name,
                 str(r.examples),
                 str(r.errors),
-                *(_fmt(r.average(k)) for k in code_keys + judged),
+                *(_fmt(r.average(k)) for k in code_keys),
+                *(_pct(r.average(k)) for k in judged),
                 _fmt(percentile(r.latencies, 50), 1),
                 _fmt(percentile(r.latencies, 95), 1),
                 f"{r.input_tokens // n}/{r.output_tokens // n}",
@@ -156,6 +173,9 @@ def summary_table(rows: list[ModelSummary], judge_keys: Iterable[str] = ()) -> s
     widths = [max(len(row[i]) for row in table) for i in range(len(header))]
     lines = ["  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)) for row in table]
     lines.insert(1, "  ".join("-" * w for w in widths))
+    if judged:
+        lines.append("")
+        lines += [f"{r.name} top fail reasons: {top_fail_reasons(r.fail_reasons)}" for r in rows]
     return "\n".join(lines)
 
 

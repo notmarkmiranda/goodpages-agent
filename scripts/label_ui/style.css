@@ -65,6 +65,11 @@ ul { margin: 4px 0; padding-left: 20px; }
   background: #fff; cursor: pointer; font: inherit;
 }
 .choices button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.choices button.fail.on { background: var(--warn); border-color: var(--warn); }
+.fail-panel { margin-bottom: 14px; padding: 10px; border: 1px solid #f0d2cb; border-radius: 8px; background: #fdf5f3; }
+.fail-panel .label { font-weight: 600; margin-bottom: 6px; }
+.choices button.chip { font-size: 14px; }
+.choices button.chip.on { background: var(--warn); border-color: var(--warn); }
 .note { display: block; font-weight: 600; }
 textarea { width: 100%; margin-top: 4px; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; resize: vertical; }
 .actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }

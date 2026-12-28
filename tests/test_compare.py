@@ -43,23 +43,33 @@ def test_percentile_and_mean() -> None:
 def test_model_summary_and_table() -> None:
     fast = c.ModelSummary("haiku")
     fast.add(
-        [{"key": "ok", "score": 1}, {"key": "recap_tone", "score": 0.5}],
+        [{"key": "ok", "score": 1}, {"key": "recap_tone", "score": 1.0, "comment": "PASS: ok"}],
         1.0,
         {"input_tokens": 100, "output_tokens": 10},
     )
-    fast.add([{"key": "ok", "score": True}, {"key": "recap_tone", "score": None}], 3.0, None)
+    fast.add(
+        [
+            {"key": "ok", "score": True},
+            {"key": "recap_tone", "score": 0.0, "comment": "FAIL (generic, too_long): meh"},
+        ],
+        3.0,
+        None,
+    )
     fast.add([], None, None, error=True)
     assert fast.examples == 3 and fast.errors == 1
     assert fast.average("ok") == 1.0 and fast.average("recap_tone") == 0.5
+    assert fast.fail_reasons == {"generic": 1, "too_long": 1}
     assert fast.average("missing") is None
     slow = c.ModelSummary("opus", cost=0.0123)
     slow.add([{"key": "ok", "score": 0}], 10.0, {"input_tokens": 50, "output_tokens": 5})
     table = c.summary_table([fast, slow], judge_keys=["recap_tone"])
-    header, rule, first, second = table.splitlines()
+    header, rule, first, second, blank, fast_reasons, slow_reasons = table.splitlines()
     assert header.split()[:4] == ["model", "n", "err", "ok"]
-    assert "recap_tone (judge)" in header
+    assert "recap_tone (judge pass)" in header
+    assert blank == "" and fast_reasons == "haiku top fail reasons: generic 1, too_long 1"
+    assert slow_reasons == "opus top fail reasons: none"
     assert set(rule.replace(" ", "")) == {"-"}
-    assert first.split()[:5] == ["haiku", "3", "1", "1.00", "0.50"]
+    assert first.split()[:5] == ["haiku", "3", "1", "1.00", "50%"]
     assert "33/3" in first and first.split()[-1] == "-"
     assert second.split()[3] == "0.00" and "0.0123" in second and second.split()[4] == "-"
 

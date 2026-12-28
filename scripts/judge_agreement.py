@@ -8,10 +8,11 @@ Reads the runs in the goodpages-labels queue and Mark's label_* feedback on
 them, rebuilds each judge's input from the trace (the recap lines; the
 Discuss reply with the book and saved discussion from the model call's
 prompt; the picks with the history the agent read), runs the judges on the
-runs that have labels, and prints per key: agreement (exact for yes/no,
-within one point for 1-5), exact matches, Spearman correlation, the means,
-and every disagreement with the judge's reason. Changes nothing in LangSmith.
-Needs LANGSMITH_API_KEY.
+runs that have labels, and prints per key: % same pass/fail, Cohen's kappa,
+your and the judge's pass rates, the confusion counts (judge pass / you fail
+and judge fail / you pass), every disagreement with the judge's reason, and
+the most common fail reasons (yours from label_fail_reasons, the judges' from
+their failed answers). Changes nothing in LangSmith. Needs LANGSMITH_API_KEY.
 """
 
 import argparse
@@ -25,8 +26,8 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
 from goodpages_agent.evals import labels  # noqa: E402
 from goodpages_agent.evals.judges import (  # noqa: E402
-    DISCUSS_DEPTH,
     DISCUSS_NO_INVENTED_PLOT,
+    DISCUSS_QUALITY,
     DISCUSS_SPOILER_SAFE,
     JUDGE_MODEL,
     PICK_FIT,
@@ -39,25 +40,36 @@ from goodpages_agent.evals.judges import (  # noqa: E402
 
 JUDGES_FOR_KIND = {
     "recap": [RECAP_TONE],
-    "discuss": [DISCUSS_DEPTH, DISCUSS_SPOILER_SAFE, DISCUSS_NO_INVENTED_PLOT],
+    "discuss": [DISCUSS_QUALITY, DISCUSS_SPOILER_SAFE, DISCUSS_NO_INVENTED_PLOT],
     "picks": [PICK_FIT],
 }
 
 
-def human_labels(client, run_ids: list[str]) -> dict[str, dict[str, float]]:
-    """run id -> {label key: value}, the newest label per key."""
+def newest_feedback(client, run_ids: list[str], keys: list[str]) -> dict[str, dict[str, Any]]:
+    """run id -> {key: the newest feedback's score and value}."""
     found: dict[str, dict[str, Any]] = {}
-    keys = list(labels.LABEL_JUDGES)
     for fb in client.list_feedback(run_ids=run_ids, feedback_key=keys):
         row = found.setdefault(str(fb.run_id), {})
         current = row.get(fb.key)
         if current is None or fb.created_at > current["created_at"]:
             row[fb.key] = {"score": fb.score, "value": fb.value, "created_at": fb.created_at}
+    return found
+
+
+def human_labels(client, run_ids: list[str]) -> tuple[dict[str, dict[str, float]], dict]:
+    """(run id -> {label key: 1 pass / 0 fail}, run id -> your fail reasons)."""
+    keys = [*labels.LABEL_JUDGES, labels.FAIL_REASONS_KEY]
+    found = newest_feedback(client, run_ids, keys)
     out: dict[str, dict[str, float]] = {}
+    reasons: dict[str, list[str]] = {}
     for run_id, row in found.items():
-        values = {k: labels.label_value(k, v) for k, v in row.items()}
-        out[run_id] = {k: v for k, v in values.items() if v is not None}
-    return out
+        values = {k: labels.label_value(k, v) for k, v in row.items() if k in labels.LABEL_JUDGES}
+        values = {k: v for k, v in values.items() if v is not None}
+        if values:
+            out[run_id] = values
+            given = row.get(labels.FAIL_REASONS_KEY) or {}
+            reasons[run_id] = labels.parse_fail_reasons(given.get("value"))
+    return out, reasons
 
 
 def trace_prompts(client, trace_id) -> list[str]:
@@ -82,20 +94,24 @@ async def judge_run(kind: str, case: dict[str, Any] | None, call: JudgeCall) -> 
     return results
 
 
-async def agreement(client, call: JudgeCall) -> list[labels.KeyAgreement]:
+async def agreement(
+    client, call: JudgeCall
+) -> tuple[list[labels.KeyAgreement], labels.ReasonCounts]:
     queue = list(client.list_annotation_queues(name=labels.QUEUE_NAME))
     if not queue:
         raise SystemExit(f"No {labels.QUEUE_NAME} queue: run scripts/label_queue.py first.")
     queued = list(client.list_runs_from_annotation_queue(queue[0].id))
-    human = human_labels(client, [str(r.id) for r in queued])
+    human, human_reasons = human_labels(client, [str(r.id) for r in queued])
     print(f"{len(queued)} runs in the queue, {len(human)} with labels.")
     pairs: list[labels.Pair] = []
+    reasons: list[tuple[list[str], list[str]]] = []
     for run_id, values in human.items():
         run = client.read_run(run_id)
         kind, case = judge_input(client, run)
         results = await judge_run(kind, case, call)
         pairs += labels.judge_pairs(run_id, values, results)
-    return labels.agreement_by_key(pairs)
+        reasons.append((human_reasons.get(run_id, []), labels.judge_fail_reasons(results)))
+    return labels.agreement_by_key(pairs), labels.reason_counts(reasons)
 
 
 def main() -> int:
@@ -115,8 +131,8 @@ def main() -> int:
         from scripts.compare_models import real_judge
 
         call = real_judge(args.judge_model)
-    report = asyncio.run(agreement(Client(), call))
-    print(labels.format_agreement(report))
+    report, reasons = asyncio.run(agreement(Client(), call))
+    print(labels.format_agreement(report, reasons))
     return 0
 
 

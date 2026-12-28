@@ -36,7 +36,9 @@ from goodpages_agent.evals import labels as lb
 def test_picks_view() -> None:
     view = lp.run_view(PICKS_INPUTS, PICKS_OUTPUTS, [])
     assert view["kind"] == "picks" and view["badge"] == "Ask"
-    assert view["keys"] == ["label_pick_fit", "label_note"]
+    assert view["keys"] == ["label_pick_fit", "label_fail_reasons", "label_note"]
+    assert view["questions"] == {"label_pick_fit": "Would I actually want these?"}
+    assert view["failReasons"][0] == "generic" and len(view["failReasons"]) == 7
     asked = view["asked"]
     assert asked["trigger"] == "ask" and asked["ask"] == "something short"
     assert asked["history"]["summary"].startswith("Reading history: 3 of 3")
@@ -70,7 +72,16 @@ def test_picks_badge_without_an_ask_and_without_history() -> None:
 def test_discuss_view_reuses_the_judge_input() -> None:
     view = lp.run_view(DISCUSS_INPUTS, DISCUSS_OUTPUTS, DISCUSS_PROMPTS)
     assert view["badge"] == "Discuss"
-    assert view["keys"] == ["label_discuss_depth", "label_spoiler_safe", "label_note"]
+    assert view["keys"] == [
+        "label_discuss_quality",
+        "label_spoiler_safe",
+        "label_fail_reasons",
+        "label_note",
+    ]
+    assert view["questions"] == {
+        "label_discuss_quality": "Is this a good book club reply?",
+        "label_spoiler_safe": "Spoiler-free?",
+    }
     assert view["asked"] == {
         "title": "Tidewater",
         "author": "Rhea Lund",
@@ -90,7 +101,8 @@ def test_discuss_view_reuses_the_judge_input() -> None:
 
 def test_recap_view_shows_every_card_and_key_facts() -> None:
     view = lp.run_view(RECAP_INPUTS, RECAP_OUTPUTS, RECAP_PROMPTS)
-    assert view["badge"] == "Recap" and view["keys"] == ["label_recap_tone", "label_note"]
+    assert view["badge"] == "Recap"
+    assert view["keys"] == ["label_recap_tone", "label_fail_reasons", "label_note"]
     assert view["asked"]["year"] == 2026
     assert view["asked"]["facts"] == [
         ["Finished", "5 books, 1,640 pages"],
@@ -161,29 +173,33 @@ def row(run_id, key, score=None, value=None, comment=None, minute=0, fid=None):
 def test_current_labels_newest_per_key_in_page_values() -> None:
     found = lp.current_labels(
         [
-            row("r1", "label_discuss_depth", score=2, minute=1),
-            row("r1", "label_discuss_depth", score=4, minute=5),
-            row("r1", "label_spoiler_safe", score=0, value="no"),
+            row("r1", "label_discuss_quality", score=0, value="fail", minute=1),
+            row("r1", "label_discuss_quality", score=1, value="pass", minute=5),
+            row("r1", "label_spoiler_safe", score=0, value="fail"),
+            row("r1", "label_fail_reasons", value="too_long,generic"),
             row("r1", "label_note", comment="old style note"),
             row("r1", "raven_spoiler", score=1),
-            row("r2", "label_spoiler_safe", value="yes"),
+            row("r2", "label_spoiler_safe", value="pass"),
             row("r2", "label_pick_fit"),  # no value: skipped
         ]
     )
     assert {k: v.value for k, v in found["r1"].items()} == {
-        "label_discuss_depth": 4,
-        "label_spoiler_safe": "no",
+        "label_discuss_quality": "pass",
+        "label_spoiler_safe": "fail",
+        "label_fail_reasons": ["generic", "too_long"],
         "label_note": "old style note",
     }
-    assert found["r1"]["label_discuss_depth"].feedback_id == "label_discuss_depth-5"
-    assert {k: v.value for k, v in found["r2"].items()} == {"label_spoiler_safe": "yes"}
+    assert found["r1"]["label_discuss_quality"].feedback_id == "label_discuss_quality-5"
+    assert {k: v.value for k, v in found["r2"].items()} == {"label_spoiler_safe": "pass"}
 
 
-def test_is_labelled_and_progress() -> None:
-    have = {"label_discuss_depth": lp.Label("f", 4)}
+def test_is_labelled_needs_pass_or_fail_for_every_question() -> None:
+    have = {"label_discuss_quality": lp.Label("f", "pass")}
     assert not lp.is_labelled("discuss", have)
-    assert lp.is_labelled("discuss", have | {"label_spoiler_safe": lp.Label("g", "no")})
+    assert lp.is_labelled("discuss", have | {"label_spoiler_safe": lp.Label("g", "fail")})
     assert not lp.is_labelled("recap", {"label_note": lp.Label("n", "hi")})
+    assert not lp.is_labelled("recap", {"label_fail_reasons": lp.Label("n", ["generic"])})
+    assert lp.is_labelled("recap", {"label_recap_tone": lp.Label("t", "fail")})
     assert not lp.is_labelled("other", {})
     runs = [
         {"kind": "picks", "labelled": True},
@@ -195,43 +211,77 @@ def test_is_labelled_and_progress() -> None:
 
 
 def test_label_writes_create_with_deterministic_ids_and_update_existing() -> None:
-    have = {"label_discuss_depth": lp.Label("existing-1", 3)}
+    have = {"label_discuss_quality": lp.Label("existing-1", "pass")}
     writes = lp.label_writes(
         DISCUSS_ID,
         "discuss",
-        {"label_discuss_depth": 5, "label_spoiler_safe": "no", "label_note": "  hm  "},
+        {
+            "label_discuss_quality": "fail",
+            "label_spoiler_safe": "pass",
+            "label_fail_reasons": ["too_long", "generic"],
+            "label_note": "  hm  ",
+        },
         have,
     )
+    fid = lambda key: lp.label_feedback_id(DISCUSS_ID, key)  # noqa: E731
     assert writes == [
-        lp.Write("label_discuss_depth", "existing-1", True, 5.0, None),
-        lp.Write(
-            "label_spoiler_safe",
-            lp.label_feedback_id(DISCUSS_ID, "label_spoiler_safe"),
-            False,
-            0.0,
-            "no",
-        ),
-        lp.Write("label_note", lp.label_feedback_id(DISCUSS_ID, "label_note"), False, None, "hm"),
+        lp.Write("label_discuss_quality", "existing-1", True, 0.0, "fail"),
+        lp.Write("label_spoiler_safe", fid("label_spoiler_safe"), False, 1.0, "pass"),
+        lp.Write("label_fail_reasons", fid("label_fail_reasons"), False, None, "generic,too_long"),
+        lp.Write("label_note", fid("label_note"), False, None, "hm"),
     ]
+    assert writes[2].shown == ["generic", "too_long"] and writes[0].shown == "fail"
 
 
 def test_label_writes_skip_unchanged_and_empty() -> None:
-    have = {"label_pick_fit": lp.Label("f1", 4), "label_note": lp.Label("n1", "keep")}
-    assert lp.label_writes("r", "picks", {"label_pick_fit": 4, "label_note": "keep"}, have) == []
-    assert lp.label_writes("r", "picks", {"label_pick_fit": None, "label_note": ""}, {}) == []
+    have = {"label_pick_fit": lp.Label("f1", "fail"), "label_note": lp.Label("n1", "keep")}
+    have |= {"label_fail_reasons": lp.Label("c1", ["bad_fit"])}
+    same = {"label_pick_fit": "fail", "label_fail_reasons": ["bad_fit"], "label_note": "keep"}
+    assert lp.label_writes("r", "picks", same, have) == []
+    empty = {"label_pick_fit": None, "label_fail_reasons": [], "label_note": ""}
+    assert lp.label_writes("r", "picks", empty, {}) == []
     cleared = lp.label_writes("r", "picks", {"label_note": ""}, have)
     assert cleared == [lp.Write("label_note", "n1", True, None, "")]
+
+
+def test_fail_reasons_are_cleared_when_everything_passes() -> None:
+    have = {
+        "label_pick_fit": lp.Label("f1", "fail"),
+        "label_fail_reasons": lp.Label("c1", ["bad_fit"]),
+    }
+    flipped = lp.label_writes(
+        "r", "picks", {"label_pick_fit": "pass", "label_fail_reasons": ["bad_fit"]}, have
+    )
+    assert flipped == [
+        lp.Write("label_pick_fit", "f1", True, 1.0, "pass"),
+        lp.Write("label_fail_reasons", "c1", True, None, ""),
+    ]
+    # reasons on a pass are never created
+    fresh = lp.label_writes(
+        "r", "picks", {"label_pick_fit": "pass", "label_fail_reasons": ["generic"]}, {}
+    )
+    assert [w.key for w in fresh] == ["label_pick_fit"]
+    # a fail kept from before still holds the reasons
+    kept = lp.label_writes(
+        "r",
+        "discuss",
+        {"label_spoiler_safe": "pass", "label_fail_reasons": ["generic"]},
+        {"label_discuss_quality": lp.Label("q", "fail")},
+    )
+    assert [w.key for w in kept] == ["label_spoiler_safe", "label_fail_reasons"]
 
 
 @pytest.mark.parametrize(
     "kind, form",
     [
-        ("picks", {"label_recap_tone": 3}),
-        ("picks", {"label_pick_fit": 6}),
-        ("picks", {"label_pick_fit": 2.5}),
+        ("picks", {"label_recap_tone": "pass"}),
+        ("picks", {"label_pick_fit": 4}),
+        ("picks", {"label_pick_fit": "yes"}),
         ("picks", {"label_pick_fit": True}),
-        ("picks", {"label_pick_fit": "4"}),
+        ("discuss", {"label_discuss_depth": "pass"}),
         ("discuss", {"label_spoiler_safe": "maybe"}),
+        ("picks", {"label_pick_fit": "fail", "label_fail_reasons": ["boring"]}),
+        ("picks", {"label_pick_fit": "fail", "label_fail_reasons": "generic"}),
         ("recap", {"label_note": 5}),
         ("other", {"label_note": "x"}),
     ],
@@ -318,7 +368,7 @@ def server():
     from scripts import label_server
 
     client = FakeLangSmith()
-    client.feedback.append(fb(RECAP_ID, "label_recap_tone", score=4))
+    client.feedback.append(fb(RECAP_ID, "label_recap_tone", score=1, value="pass"))
     httpd = label_server.serve(client, 0)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
@@ -359,7 +409,7 @@ def test_server_builds_each_run_view(server) -> None:
     _, base = server
     status, recap = call(f"{base}/api/run/{RECAP_ID}")
     assert status == 200 and recap["kind"] == "recap"
-    assert recap["labels"] == {"label_recap_tone": 4}
+    assert recap["labels"] == {"label_recap_tone": "pass"}
     assert recap["url"] == f"https://smith.example/o/org/projects/p/proj/r/{RECAP_ID}"
     assert recap["asked"]["facts"][0] == ["Finished", "5 books, 1,640 pages"]
     _, discuss = call(f"{base}/api/run/{DISCUSS_ID}")
@@ -372,32 +422,51 @@ def test_server_builds_each_run_view(server) -> None:
 
 def test_server_saves_labels_updates_and_completes(server) -> None:
     client, base = server
-    labels = {"label_discuss_depth": 4, "label_spoiler_safe": "yes", "label_note": "nice"}
+    labels = {
+        "label_discuss_quality": "fail",
+        "label_spoiler_safe": "pass",
+        "label_fail_reasons": ["generic", "too_long"],
+        "label_note": "nice",
+    }
     status, saved = call(base + "/api/label", {"run_id": DISCUSS_ID, "labels": labels})
     assert status == 200 and saved["labelled"] and saved["completed"]
     assert saved["labels"] == labels
     assert saved["progress"] == {"labelled": 2, "total": 3}
     assert sorted(c["key"] for c in client.created) == sorted(labels)
-    spoiler = next(c for c in client.created if c["key"] == "label_spoiler_safe")
-    assert spoiler["score"] == 1.0 and spoiler["value"] == "yes"
+    quality = next(c for c in client.created if c["key"] == "label_discuss_quality")
+    assert quality["score"] == 0.0 and quality["value"] == "fail"
+    reasons = next(c for c in client.created if c["key"] == "label_fail_reasons")
+    assert reasons["score"] is None and reasons["value"] == "generic,too_long"
     assert client.completed == ["q-2"]
-    # change one: updates that feedback, creates nothing new
+    # flip to pass: updates that feedback and clears the reasons, creates nothing new
     status, again = call(
-        base + "/api/label", {"run_id": DISCUSS_ID, "labels": labels | {"label_discuss_depth": 2}}
+        base + "/api/label",
+        {"run_id": DISCUSS_ID, "labels": labels | {"label_discuss_quality": "pass"}},
     )
-    assert status == 200 and again["saved"] == ["label_discuss_depth"]
-    assert len(client.created) == 3
-    assert client.updated == [(lp.label_feedback_id(DISCUSS_ID, "label_discuss_depth"), 2.0, None)]
+    assert status == 200 and again["saved"] == ["label_discuss_quality", "label_fail_reasons"]
+    assert len(client.created) == 4
+    assert client.updated == [
+        (lp.label_feedback_id(DISCUSS_ID, "label_discuss_quality"), 1.0, "pass"),
+        (lp.label_feedback_id(DISCUSS_ID, "label_fail_reasons"), None, ""),
+    ]
     _, view = call(f"{base}/api/run/{DISCUSS_ID}")
-    assert view["labels"]["label_discuss_depth"] == 2
+    assert view["labels"]["label_discuss_quality"] == "pass"
+    assert view["labels"]["label_fail_reasons"] == []
 
 
 def test_server_partial_save_does_not_complete(server) -> None:
     client, base = server
     status, saved = call(
-        base + "/api/label", {"run_id": DISCUSS_ID, "labels": {"label_discuss_depth": 3}}
+        base + "/api/label", {"run_id": DISCUSS_ID, "labels": {"label_discuss_quality": "pass"}}
     )
     assert status == 200 and not saved["labelled"] and client.completed == []
+
+
+def test_server_refuses_a_bad_chip(server) -> None:
+    client, base = server
+    form = {"label_discuss_quality": "fail", "label_fail_reasons": ["meh"]}
+    status, body = call(base + "/api/label", {"run_id": DISCUSS_ID, "labels": form})
+    assert status == 400 and "meh" in body["error"] and client.created == []
 
 
 def test_server_rejects_bad_requests(server) -> None:
@@ -408,7 +477,7 @@ def test_server_rejects_bad_requests(server) -> None:
     assert call(base + "/api/label", {"run_id": "nope", "labels": {}})[0] == 400
     assert call(base + "/api/label", {"labels": {}})[0] == 400
     bad_origin = {"Origin": "http://evil.example"}
-    body = {"run_id": PICKS_ID, "labels": {"label_pick_fit": 3}}
+    body = {"run_id": PICKS_ID, "labels": {"label_pick_fit": "pass"}}
     assert call(base + "/api/label", body, bad_origin)[0] == 403
     assert call(base + "/api/runs", headers={"Host": "evil.example"})[0] == 403
     req = urllib.request.Request(base + "/api/label", data=b"run_id=x", method="POST")
@@ -428,3 +497,11 @@ def test_server_serves_the_page(server) -> None:
     with OPENER.open(base + "/app.js") as r:
         script = r.read().decode()
     assert "innerHTML" not in script.replace("never innerHTML", "")
+    # pass/fail keys, the chips (1-7 while the fail panel is open) and no 1-5 scale
+    assert 'keys: ["p", "f"]' in script and 'keys: ["s", "x"]' in script
+    assert "/^[1-7]$/" in script and "/^[1-5]$/" not in script
+    assert 'id="fail-panel"' in page and 'id="chips"' in page
+    from goodpages_agent.evals.judges import FAIL_REASONS
+
+    for chip in FAIL_REASONS:
+        assert f"{chip}:" in script

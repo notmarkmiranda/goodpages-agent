@@ -89,11 +89,12 @@ def test_compare_models_dry_run_fake_local(dataset, capsys, monkeypatch) -> None
     out = capsys.readouterr().out
     assert [s.name for s in summaries] == ["haiku", "sonnet"]
     assert all(s.errors == 0 and s.examples > 0 for s in summaries)
-    assert f"Comparison compare-{dataset}-" in out and "(judge)" in out
+    assert f"Comparison compare-{dataset}-" in out and "(judge pass)" in out
+    assert "haiku top fail reasons:" in out
     if dataset in ("ask", "backtest"):
         picks = summaries[0]
         assert picks.average("up_next_rule") == 1.0 and picks.average("book_exists") == 1.0
-        assert picks.average("pick_fit") == 0.75
+        assert picks.average("pick_fit") == 1.0  # the fake judge passes them
     if dataset == "backtest":
         assert summaries[0].average("top3_backtest_hit") == 1.0  # the fake catalogue has it
 
@@ -160,7 +161,8 @@ RUNS = [
 class FakeClient:
     def __init__(self) -> None:
         self.queue: list[str] = []
-        self.configs: list[str] = []
+        self.configs: dict[str, dict] = {}
+        self.config_updates: list[str] = []
         self.queues: list[SimpleNamespace] = []
         self.feedback: list[SimpleNamespace] = []
 
@@ -177,10 +179,21 @@ class FakeClient:
         return next(r for r in RUNS if r.id == run_id)
 
     def list_feedback_configs(self, feedback_key=None):
-        return [SimpleNamespace(feedback_key=k) for k in self.configs]
+        return [
+            SimpleNamespace(feedback_key=k, feedback_config=c)
+            for k, c in self.configs.items()
+            if feedback_key is None or k in feedback_key
+        ]
 
     def create_feedback_config(self, key, feedback_config):
-        self.configs.append(key)
+        self.configs[key] = feedback_config
+
+    def update_feedback_config(self, key, feedback_config):
+        self.config_updates.append(key)
+        self.configs[key] = feedback_config
+
+    def delete_feedback_config(self, key):
+        self.configs.pop(key)
 
     def list_annotation_queues(self, name=None):
         return list(self.queues)
@@ -208,15 +221,23 @@ def test_label_queue_is_idempotent(monkeypatch, capsys) -> None:
     from scripts import label_queue
 
     client = FakeClient()
+    # the old 1-5 configs: label_pick_fit is updated, label_discuss_depth deleted
+    client.configs = {
+        "label_pick_fit": {"type": "continuous", "min": 1, "max": 5},
+        "label_discuss_depth": {"type": "continuous", "min": 1, "max": 5},
+    }
     monkeypatch.setattr(langsmith, "Client", lambda: client)
     monkeypatch.setattr(sys, "argv", ["label_queue.py"])
     assert label_queue.main() == 0
     assert sorted(client.queue) == ["r-discuss", "r-picks", "r-recap"]
-    assert sorted(client.configs) == sorted(lb.FEEDBACK_CONFIGS)
+    assert client.configs == lb.FEEDBACK_CONFIGS
+    assert client.config_updates == ["label_pick_fit"]
     assert client.queues[0].rubric_items == lb.RUBRIC_ITEMS
-    assert label_queue.main() == 0  # again: nothing added twice
+    assert label_queue.main() == 0  # again: nothing added twice, configs up to date
     assert len(client.queue) == 3 and client.updated["name"] == lb.QUEUE_NAME
-    assert "added 0 runs" in capsys.readouterr().out
+    assert client.config_updates == ["label_pick_fit"]
+    out = capsys.readouterr().out
+    assert "added 0 runs" in out and "label_discuss_depth: deleted" in out
 
 
 def test_label_queue_dry_run_changes_nothing(monkeypatch, capsys) -> None:
@@ -246,21 +267,25 @@ def test_judge_agreement_with_the_fake_judge(monkeypatch, capsys) -> None:
     client.queues = [SimpleNamespace(id="q1")]
     client.queue = ["r-recap", "r-discuss", "r-picks"]
     client.feedback = [
-        feedback("r-recap", "label_recap_tone", score=2, minute=0),
-        feedback("r-recap", "label_recap_tone", score=4, minute=5),  # newer wins
-        feedback("r-discuss", "label_discuss_depth", score=5),
-        feedback("r-discuss", "label_spoiler_safe", score=0, value="no"),
-        feedback("r-picks", "label_pick_fit", score=1),
+        feedback("r-recap", "label_recap_tone", score=0, value="fail", minute=0),
+        feedback("r-recap", "label_recap_tone", score=1, value="pass", minute=5),  # newer wins
+        feedback("r-discuss", "label_discuss_quality", score=1, value="pass"),
+        feedback("r-discuss", "label_spoiler_safe", score=0, value="fail"),
+        feedback("r-discuss", "label_fail_reasons", value="spoiler"),
+        feedback("r-picks", "label_pick_fit", score=0, value="fail"),
+        feedback("r-picks", "label_fail_reasons", value="bad_fit,generic"),
     ]
     monkeypatch.setattr(langsmith, "Client", lambda: client)
     monkeypatch.setattr(sys, "argv", ["judge_agreement.py", "--fake"])
     assert judge_agreement.main() == 0
     out = capsys.readouterr().out
     assert "3 runs in the queue, 3 with labels." in out
-    # fake judge: recap 4 (agree), depth 5 (has "?"), spoiler safe (you said no), pick 4
-    assert "disagree label_spoiler_safe run r-discuss: you 0, judge 1" in out
-    assert "disagree label_pick_fit run r-picks: you 1, judge 4" in out
+    # fake judge: everything passes here (no "spoiler", "generic" or "the description")
+    assert "disagree label_spoiler_safe run r-discuss: you FAIL, judge PASS" in out
+    assert "disagree label_pick_fit run r-picks: you FAIL, judge PASS" in out
     assert "label_recap_tone" in out and "disagree label_recap_tone" not in out
+    assert "kappa" in out and "spearman" not in out.lower()
+    assert "you: generic 1, spoiler 1, bad_fit 1" in out and "judge: none" in out
 
 
 def test_online_judge_rule_body() -> None:
@@ -271,6 +296,10 @@ def test_online_judge_rule_body() -> None:
     assert structured["template_format"] == "mustache"
     assert "{{input}}" in structured["prompt"][1][1] and "{{output}}" in structured["prompt"][1][1]
     assert structured["schema"]["properties"][online_judges.FEEDBACK_KEY]["type"] == "boolean"
+    human = structured["prompt"][1][1]
+    assert human.startswith("Question: is this Good Pages book club reply spoiler-free?")
+    assert "PASS when" in human and "FAIL when" in human
+    assert "Fail reasons" not in structured["prompt"][0][1]  # one boolean, no chips
     assert structured["model"]["kwargs"] == {
         "model": "claude-sonnet-5-6",
         "temperature": 0,

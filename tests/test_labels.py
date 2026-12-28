@@ -13,15 +13,37 @@ def human(text: str) -> dict:
 
 def test_label_keys_mirror_the_judges() -> None:
     assert {k: j.key for k, j in lb.LABEL_JUDGES.items()} == {
-        "label_recap_tone": "recap_tone",
-        "label_discuss_depth": "discuss_depth",
-        "label_spoiler_safe": "discuss_spoiler_safe",
         "label_pick_fit": "pick_fit",
+        "label_discuss_quality": "discuss_quality",
+        "label_spoiler_safe": "discuss_spoiler_safe",
+        "label_recap_tone": "recap_tone",
     }
-    assert set(lb.FEEDBACK_CONFIGS) == {*lb.LABEL_JUDGES, lb.NOTE_KEY}
+    assert lb.LABELS_FOR_KIND == {
+        "picks": ["label_pick_fit"],
+        "discuss": ["label_discuss_quality", "label_spoiler_safe"],
+        "recap": ["label_recap_tone"],
+    }
+    assert lb.QUESTIONS["label_pick_fit"] == "Would I actually want these?"
+    assert set(lb.FEEDBACK_CONFIGS) == {*lb.LABEL_JUDGES, lb.FAIL_REASONS_KEY, lb.NOTE_KEY}
     assert [i["feedback_key"] for i in lb.RUBRIC_ITEMS] == list(lb.FEEDBACK_CONFIGS)
-    assert lb.FEEDBACK_CONFIGS["label_spoiler_safe"]["type"] == "categorical"
-    assert lb.FEEDBACK_CONFIGS["label_pick_fit"] == {"type": "continuous", "min": 1, "max": 5}
+    for key in lb.LABEL_JUDGES:
+        assert lb.FEEDBACK_CONFIGS[key] == {
+            "type": "categorical",
+            "categories": [{"value": 0, "label": "fail"}, {"value": 1, "label": "pass"}],
+        }
+    assert lb.FEEDBACK_CONFIGS[lb.FAIL_REASONS_KEY] == {"type": "freeform"}
+    assert "label_discuss_depth" not in lb.FEEDBACK_CONFIGS
+    assert lb.OLD_KEYS == ("label_discuss_depth",)
+    assert "1-5" not in lb.QUEUE_RUBRIC and "pass or fail" in lb.QUEUE_RUBRIC.lower()
+
+
+def test_fail_reasons_regex_accepts_only_chip_lists() -> None:
+    import re
+
+    pattern = re.compile(lb.FAIL_REASONS_REGEX)
+    assert pattern.search("generic") and pattern.search("generic,too_long")
+    assert pattern.search("wrong_fact, spoiler, other")
+    assert not pattern.search("generic,meh") and not pattern.search("") and not pattern.search("x")
 
 
 def test_request_of_and_run_kind() -> None:
@@ -152,56 +174,76 @@ def test_recap_and_picks_inputs_from_trace() -> None:
 
 
 def test_label_value() -> None:
-    assert lb.label_value("label_pick_fit", {"score": 4}) == 4.0
-    assert lb.label_value("label_spoiler_safe", {"score": None, "value": "yes"}) == 1.0
-    assert lb.label_value("label_spoiler_safe", {"value": "no"}) == 0.0
-    assert lb.label_value("label_pick_fit", {"value": "3"}) == 3.0
+    assert lb.label_value("label_pick_fit", {"score": 1}) == 1.0
+    assert lb.label_value("label_pick_fit", {"score": 0}) == 0.0
+    assert lb.label_value("label_pick_fit", {"score": None, "value": "pass"}) == 1.0
+    assert lb.label_value("label_spoiler_safe", {"value": "fail"}) == 0.0
+    assert lb.label_value("label_spoiler_safe", {"value": "yes"}) == 1.0
     assert lb.label_value("label_pick_fit", {"value": "meh"}) is None
     assert lb.label_value("label_pick_fit", {"score": True}) is None
 
 
-def test_ranks_pearson_spearman() -> None:
-    assert lb.ranks([10, 20, 20, 5]) == [2, 3.5, 3.5, 1]
-    assert lb.pearson([1, 2, 3], [2, 4, 6]) == pytest.approx(1)
-    assert lb.pearson([1, 2, 3], [3, 2, 1]) == pytest.approx(-1)
-    assert lb.pearson([1, 1], [2, 3]) is None
-    assert lb.pearson([1], [1]) is None
-    assert lb.spearman([1, 2, 3, 4], [1, 4, 9, 16]) == pytest.approx(1)
+def test_parse_fail_reasons() -> None:
+    assert lb.parse_fail_reasons("too_long, generic,nope") == ["generic", "too_long"]
+    assert lb.parse_fail_reasons(["spoiler", "generic"]) == ["generic", "spoiler"]
+    assert lb.parse_fail_reasons("") == [] and lb.parse_fail_reasons(None) == []
+
+
+def test_cohen_kappa() -> None:
+    pairs = [
+        lb.Pair("a", "k", 1, 1),
+        lb.Pair("b", "k", 1, 1),
+        lb.Pair("c", "k", 0, 0),
+        lb.Pair("d", "k", 0, 1),
+    ]
+    # observed 0.75; chance 0.5*0.75 + 0.5*0.25 = 0.5; kappa 0.5
+    assert lb.cohen_kappa(pairs) == pytest.approx(0.5)
+    assert lb.cohen_kappa([lb.Pair("a", "k", 1, 1)]) is None  # both always pass
+    assert lb.cohen_kappa([]) is None
+    assert lb.cohen_kappa([lb.Pair("a", "k", 1, 0), lb.Pair("b", "k", 0, 1)]) == pytest.approx(-1)
 
 
 def test_judge_pairs_and_spoiler_safe_combines_both_judges() -> None:
     results = {
-        "discuss_depth": {"score": 0.75, "comment": "4/5: ok"},
-        "discuss_spoiler_safe": {"score": 1.0, "comment": "safe"},
-        "discuss_no_invented_plot": {"score": 0.0, "comment": "NOT safe: invented"},
+        "discuss_quality": {"score": 1.0, "comment": "PASS: ok"},
+        "discuss_spoiler_safe": {"score": 1.0, "comment": "PASS: safe"},
+        "discuss_no_invented_plot": {"score": 0.0, "comment": "FAIL (wrong_fact): invented"},
     }
-    labels = {"label_discuss_depth": 2.0, "label_spoiler_safe": 1.0, "label_pick_fit": 3.0}
+    labels = {"label_discuss_quality": 0.0, "label_spoiler_safe": 1.0, "label_pick_fit": 1.0}
     pairs = lb.judge_pairs("r1", labels, results)
     got = {(p.key, p.human, p.judge) for p in pairs}
-    assert got == {("label_discuss_depth", 2.0, 4.0), ("label_spoiler_safe", 1.0, 0.0)}
-    assert next(p for p in pairs if p.key == "label_spoiler_safe").reason.startswith("NOT safe")
+    assert got == {("label_discuss_quality", 0.0, 1.0), ("label_spoiler_safe", 1.0, 0.0)}
+    assert next(p for p in pairs if p.key == "label_spoiler_safe").reason.startswith("FAIL")
     na = {"discuss_spoiler_safe": {"score": None, "comment": "n/a"}}
     assert lb.judge_pairs("r2", {"label_spoiler_safe": 1.0}, na) == []
+    assert lb.judge_fail_reasons(results) == ["wrong_fact"]
+    assert lb.judge_fail_reasons(na) == []
 
 
 def test_agreement_by_key_and_format() -> None:
     pairs = [
-        lb.Pair("a", "label_pick_fit", 5, 4),
-        lb.Pair("b", "label_pick_fit", 2, 2),
-        lb.Pair("c", "label_pick_fit", 1, 4, "judge liked it"),
+        lb.Pair("a", "label_pick_fit", 1, 1),
+        lb.Pair("b", "label_pick_fit", 0, 0),
+        lb.Pair("c", "label_pick_fit", 0, 1, "PASS: judge liked it"),
+        lb.Pair("e", "label_pick_fit", 1, 0, "FAIL (generic): vague"),
         lb.Pair("d", "label_spoiler_safe", 1, 1),
-        lb.Pair("e", "label_spoiler_safe", 1, 0),
     ]
     report = {r.key: r for r in lb.agreement_by_key(pairs)}
     fit = report["label_pick_fit"]
-    assert (
-        fit.n == 3 and fit.agreement == pytest.approx(2 / 3) and fit.exact == pytest.approx(1 / 3)
-    )
-    assert [p.run_id for p in fit.disagreements] == ["c"]
-    assert fit.mean_human == pytest.approx(8 / 3)
+    assert fit.n == 4 and fit.agreement == 0.5 and fit.kappa == pytest.approx(0)
+    assert (fit.human_pass, fit.judge_pass) == (0.5, 0.5)
+    assert (fit.judge_pass_human_fail, fit.judge_fail_human_pass) == (1, 1)
+    assert [p.run_id for p in fit.disagreements] == ["c", "e"]
     safe = report["label_spoiler_safe"]
-    assert safe.agreement == 0.5 and safe.correlation is None
-    text = lb.format_agreement(list(report.values()))
-    assert "label_pick_fit" in text and "67%" in text
-    assert "disagree label_pick_fit run c: you 1, judge 4 (judge liked it)" in text
+    assert safe.agreement == 1 and safe.kappa is None
+    reasons = lb.reason_counts(
+        [(["generic", "too_long"], ["generic"]), (["generic"], []), ([], ["bad_fit"])]
+    )
+    assert reasons.human == {"generic": 2, "too_long": 1}
+    text = lb.format_agreement(list(report.values()), reasons)
+    assert "label_pick_fit" in text and "50%" in text and "kappa" in text
+    assert "disagree label_pick_fit run c: you FAIL, judge PASS (PASS: judge liked it)" in text
+    assert "you: generic 2, too_long 1" in text and "judge: generic 1, bad_fit 1" in text
+    assert "spearman" not in text.lower()
     assert "label runs" in lb.format_agreement([])
+    assert lb.top_reasons(lb.Counter()) == "none"

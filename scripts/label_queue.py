@@ -4,12 +4,15 @@
     uv run python scripts/label_queue.py             # create or update the queue, add runs
 
 Creates (or updates) the ``goodpages-labels`` queue with its rubric: the label
-keys in goodpages_agent.evals.labels (label_recap_tone 1-5, label_discuss_depth
-1-5, label_spoiler_safe yes/no, label_pick_fit 1-5, label_note), each with a
-feedback config. Then picks recent root runs from goodpages-agent-production
-that answered a picks, Discuss or recap request (about 10 of each, newest
-first, filled to 30 from whatever kinds exist) and adds the ones not already
-in the queue. Safe to rerun: runs already queued are skipped.
+keys in goodpages_agent.evals.labels, pass/fail per question (label_pick_fit,
+label_discuss_quality, label_spoiler_safe, label_recap_tone: categorical
+fail 0 / pass 1), label_fail_reasons (freeform, comma-separated chips) and
+label_note, each with a feedback config (created, or updated when it differs;
+retired keys' configs such as label_discuss_depth are deleted). Then picks
+recent root runs from goodpages-agent-production that answered a picks,
+Discuss or recap request (about 10 of each, newest first, filled to 30 from
+whatever kinds exist) and adds the ones not already in the queue. Safe to
+rerun: runs already queued are skipped.
 
 Label in LangSmith (Annotation queues > goodpages-labels), then run
 scripts/judge_agreement.py. Needs LANGSMITH_API_KEY.
@@ -19,6 +22,7 @@ import argparse
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
@@ -36,17 +40,48 @@ def candidates(client, project: str, scan: int = SCAN) -> list[labels.Candidate]
     ]
 
 
+def same_config(have: dict[str, Any] | None, want: dict[str, Any]) -> bool:
+    """Whether a stored feedback config already says what we want (type, range,
+    categories)."""
+    have = have or {}
+    if have.get("type") != want.get("type"):
+        return False
+    for key in ("min", "max"):
+        if want.get(key) is not None and have.get(key) != want.get(key):
+            return False
+
+    def cats(config: dict[str, Any]) -> list[tuple[float, Any]]:
+        return sorted((float(c["value"]), c.get("label")) for c in config.get("categories") or [])
+
+    return cats(have) == cats(want)
+
+
 def ensure_feedback_configs(client) -> None:
     have = {
-        c.feedback_key
+        c.feedback_key: dict(c.feedback_config or {})
         for c in client.list_feedback_configs(feedback_key=list(labels.FEEDBACK_CONFIGS))
     }
     for key, config in labels.FEEDBACK_CONFIGS.items():
-        if key in have:
-            print(f"feedback config {key}: exists")
-            continue
-        client.create_feedback_config(key, feedback_config=config)
-        print(f"feedback config {key}: created")
+        if key not in have:
+            client.create_feedback_config(key, feedback_config=config)
+            print(f"feedback config {key}: created")
+        elif same_config(have[key], config):
+            print(f"feedback config {key}: up to date")
+        else:
+            client.update_feedback_config(key, feedback_config=config)
+            print(f"feedback config {key}: updated to {config['type']}")
+
+
+def delete_old_configs(client) -> None:
+    """Retired keys' configs (after the rubric stops using them: LangSmith refuses to
+    delete a config a queue's rubric uses). A refusal is reported, never fatal."""
+    old = [c.feedback_key for c in client.list_feedback_configs(feedback_key=list(labels.OLD_KEYS))]
+    for key in old:
+        try:
+            client.delete_feedback_config(key)
+            print(f"feedback config {key}: deleted (retired)")
+        except Exception as e:  # noqa: BLE001 - e.g. another queue still uses it
+            print(f"feedback config {key}: not deleted ({type(e).__name__}: {e})")
 
 
 def ensure_queue(client) -> str:
@@ -95,6 +130,7 @@ def main() -> int:
 
     ensure_feedback_configs(client)
     queue_id = ensure_queue(client)
+    delete_old_configs(client)
     new = labels.new_run_ids(chosen, queued_run_ids(client, queue_id))
     if new:
         client.add_runs_to_annotation_queue(queue_id, run_ids=new)

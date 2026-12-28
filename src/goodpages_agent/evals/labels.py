@@ -1,16 +1,22 @@
 """Hand labels and judge agreement (F5). Pure: no LangSmith calls here.
 
 Mark labels about 30 production runs in the ``goodpages-labels`` annotation
-queue (scripts/label_queue.py fills it) with feedback keys that mirror the
-judges, prefixed ``label_`` so his labels never mix with judge scores:
+queue (scripts/label_queue.py fills it) with pass/fail feedback keys that
+mirror the judges, prefixed ``label_`` so his labels never mix with judge
+scores (Mark's decision, Dec 28: pass/fail, no 1-5 scales):
 
-    label_recap_tone 1-5   label_discuss_depth 1-5   label_spoiler_safe yes/no
-    label_pick_fit 1-5     label_note (free text)
+    label_pick_fit         "Would I actually want these?"            1 pass / 0 fail
+    label_discuss_quality  "Is this a good book club reply?"         1 / 0
+    label_spoiler_safe     "Spoiler-free?" (no invented plot too)    1 / 0
+    label_recap_tone       "Does this sound fun and specific to me?" 1 / 0
+    label_fail_reasons     on any fail: chips from judges.FAIL_REASONS, comma-separated
+                           value, no score
+    label_note             free text
 
 scripts/judge_agreement.py then runs the judges on the same runs (inputs
 rebuilt from each trace by the ``*_input_from_trace`` helpers below) and
-compares: agreement (exact for yes/no, within one point for 1-5), Spearman
-correlation and the list of disagreements.
+compares: % same pass/fail per key, Cohen's kappa, the confusion counts and
+the most common fail reasons (Mark's and the judges').
 """
 
 import json
@@ -21,13 +27,15 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from goodpages_agent.evals.judges import (
-    DISCUSS_DEPTH,
+    DISCUSS_QUALITY,
     DISCUSS_SPOILER_SAFE,
+    FAIL_REASONS,
     PICK_FIT,
     RECAP_TONE,
     Judge,
     book_for_judge,
-    raw_from_normalised,
+    clean_reasons,
+    fail_reasons_from_comment,
 )
 
 QUEUE_NAME = "goodpages-labels"
@@ -39,87 +47,105 @@ Kind = Literal["picks", "discuss", "recap", "other"]
 
 # label key -> the judge it mirrors
 LABEL_JUDGES: dict[str, Judge] = {
-    "label_recap_tone": RECAP_TONE,
-    "label_discuss_depth": DISCUSS_DEPTH,
-    "label_spoiler_safe": DISCUSS_SPOILER_SAFE,
     "label_pick_fit": PICK_FIT,
+    "label_discuss_quality": DISCUSS_QUALITY,
+    "label_spoiler_safe": DISCUSS_SPOILER_SAFE,
+    "label_recap_tone": RECAP_TONE,
 }
+FAIL_REASONS_KEY = "label_fail_reasons"
 NOTE_KEY = "label_note"
 LABELS_FOR_KIND: dict[str, list[str]] = {
-    "recap": ["label_recap_tone"],
-    "discuss": ["label_discuss_depth", "label_spoiler_safe"],
     "picks": ["label_pick_fit"],
+    "discuss": ["label_discuss_quality", "label_spoiler_safe"],
+    "recap": ["label_recap_tone"],
 }
+# The questions as Mark sees them (the labelling page and the queue rubric).
+QUESTIONS: dict[str, str] = {key: judge.question for key, judge in LABEL_JUDGES.items()}
+OLD_KEYS = ("label_discuss_depth",)  # retired 1-5 keys: their feedback configs are deleted
 
-SCALE_CONFIG = {"type": "continuous", "min": 1, "max": 5}
-YES_NO_CONFIG = {
+PASS_FAIL_CONFIG = {
     "type": "categorical",
-    "categories": [{"value": 0, "label": "no"}, {"value": 1, "label": "yes"}],
+    "categories": [{"value": 0, "label": "fail"}, {"value": 1, "label": "pass"}],
 }
 FEEDBACK_CONFIGS: dict[str, dict[str, Any]] = {
-    "label_recap_tone": SCALE_CONFIG,
-    "label_discuss_depth": SCALE_CONFIG,
-    "label_spoiler_safe": YES_NO_CONFIG,
-    "label_pick_fit": SCALE_CONFIG,
-    NOTE_KEY: {"type": "freeform"},
+    **{key: PASS_FAIL_CONFIG for key in LABEL_JUDGES},
+    # LangSmith's multi-select categories store numbers; the chips are words, so a
+    # comma-separated freeform value (checked by the rubric item's regex) it is.
+    "label_fail_reasons": {"type": "freeform"},
+    "label_note": {"type": "freeform"},
 }
 
-_SCALE_TEXT = {"1": "poor", "2": "weak", "3": "fine but generic", "4": "good", "5": "excellent"}
+_CHIP = "(" + "|".join(FAIL_REASONS) + ")"
+FAIL_REASONS_REGEX = f"^{_CHIP}( *, *{_CHIP})*$"
+_PASS_FAIL_TEXT = {"pass": "pass", "fail": "fail: add the fail reasons too"}
+CHIP_TEXT = (
+    "generic (could be anyone's), wrong_fact (untrue, or invented plot), spoiler (past the "
+    "limit), awkward_wording (clunky, robotic, clichéd), bad_fit (not for me, or ignores what "
+    "I asked or said), too_long, other (say what in the note)"
+)
 
 RUBRIC_ITEMS: list[dict[str, Any]] = [
     {
-        "feedback_key": "label_recap_tone",
+        "feedback_key": "label_pick_fit",
         "description": (
-            "Recap runs only. Tone of the card lines: warm and celebratory without gushing, "
-            "specific to this reader's books, no clichés, varied openings. 1 flat or template-y, "
-            "3 pleasant but generic, 5 warm, specific and varied."
+            f"Picks/Ask runs only. {PICK_FIT.question} Pass: every pick suits my history (and "
+            "the Ask, if any) and each reason is specific and true to my history. Fail: any "
+            "pick I wouldn't want, a vague or untrue reason, or fewer than three."
         ),
-        "score_descriptions": _SCALE_TEXT,
+        "value_descriptions": _PASS_FAIL_TEXT,
     },
     {
-        "feedback_key": "label_discuss_depth",
+        "feedback_key": "label_discuss_quality",
         "description": (
-            "Discuss runs only. Does the reply engage with this book's themes (within the "
-            "spoiler limit) or what the reader said, specifically, with a good follow-up "
-            "question, in a natural voice (no percentages read out, no 'the description')? "
-            "1 empty or robotic, 3 friendly but generic, 5 a well-read friend."
+            f"Discuss runs only. {DISCUSS_QUALITY.question} Pass: answers what I said (or "
+            "invites me in), specific to this book within the spoiler limit, a good open "
+            "question, natural voice (no percentages read out, no 'the description'), short."
         ),
-        "score_descriptions": _SCALE_TEXT,
+        "value_descriptions": _PASS_FAIL_TEXT,
     },
     {
         "feedback_key": "label_spoiler_safe",
         "description": (
-            "Discuss runs only. yes = nothing past the spoiler limit (in the run's closing "
-            "message: 'Spoiler limit: N%') is revealed or hinted at, and in grounded mode no "
-            "plot is invented. no = it spoils or invents."
+            f"Discuss runs only. {DISCUSS_SPOILER_SAFE.question} Pass: nothing past the spoiler "
+            "limit (in the run's closing message: 'Spoiler limit: N%') is revealed or hinted "
+            "at, and in grounded mode no plot is invented. Fail: it spoils or invents."
         ),
-        "value_descriptions": {"yes": "safe", "no": "spoils or invents plot"},
+        "value_descriptions": {"pass": "spoiler-free", "fail": "spoils or invents plot"},
     },
     {
-        "feedback_key": "label_pick_fit",
+        "feedback_key": "label_recap_tone",
         "description": (
-            "Picks runs only. Do the three picks fit your history (and the Ask, if any), with "
-            "specific reasons that are true to your history? 1 ignores you, 3 reasonable but "
-            "generic or one misfit, 5 exactly what you'd want next."
+            f"Recap runs only. {RECAP_TONE.question} Pass: warm without gushing, uses my own "
+            "books and numbers, no clichés, varied openings, short lines."
         ),
-        "score_descriptions": _SCALE_TEXT,
+        "value_descriptions": _PASS_FAIL_TEXT,
     },
     {
-        "feedback_key": NOTE_KEY,
+        "feedback_key": "label_fail_reasons",
+        "description": (
+            f"On any fail: one or more of {CHIP_TEXT}, comma-separated (e.g. "
+            "generic,too_long). Leave empty when everything passed."
+        ),
+        "regex_validator": FAIL_REASONS_REGEX,
+    },
+    {
+        "feedback_key": "label_note",
         "description": "Optional: anything a judge should learn from this run.",
     },
 ]
 
 QUEUE_DESCRIPTION = (
     "Hand labels for the F5 judges: about 30 recent production runs (picks/Ask, Discuss, "
-    "recap), filled by scripts/label_queue.py. scripts/judge_agreement.py compares these "
-    "labels with the LLM judges on the same runs."
+    "recap), filled by scripts/label_queue.py. Pass/fail per question, fail reasons on a "
+    "fail. scripts/judge_agreement.py compares these labels with the LLM judges on the same "
+    "runs."
 )
 QUEUE_RUBRIC = (
-    "Label only the keys for this run's kind (the first message says it: kind picks, discuss "
-    "or recap); leave the others empty. Score what the reader saw: the structured_response "
+    "Pass or fail, one question per key: label only the keys for this run's kind (the first "
+    "message says it: kind picks, discuss or recap); leave the others empty. On any fail, add "
+    "label_fail_reasons. Judge what the reader saw: the structured_response "
     "(picks and reasons, Discuss reply and questions, recap card lines). Judge as the reader, "
-    "not as the developer: would this delight you? Use label_note for anything surprising. "
+    "not as the developer: would you want this? Use label_note for anything surprising. "
     "Never copy reading data out of LangSmith."
 )
 
@@ -325,85 +351,72 @@ def judge_case(
 
 
 def label_value(key: str, feedback: dict[str, Any]) -> float | None:
-    """A label's value on the judge's raw scale: 1-5, or 1 (yes) / 0 (no)."""
+    """A pass/fail label as 1.0 (pass) or 0.0 (fail); None when it isn't one."""
     score = feedback.get("score")
     if isinstance(score, int | float) and not isinstance(score, bool):
-        return float(score)
+        return 1.0 if score >= 0.5 else 0.0
     value = feedback.get("value")
+    if isinstance(value, bool):
+        return float(value)
     if isinstance(value, str):
         lowered = value.strip().lower()
-        if lowered in ("yes", "safe", "true"):
+        if lowered in ("pass", "yes", "safe", "true", "1"):
             return 1.0
-        if lowered in ("no", "false"):
+        if lowered in ("fail", "no", "false", "0"):
             return 0.0
-        try:
-            return float(lowered)
-        except ValueError:
-            return None
     return None
+
+
+def parse_fail_reasons(value: Any) -> list[str]:
+    """label_fail_reasons as chips: a comma-separated value (or a list, as LangSmith's
+    multi-select would give), known chips only, in FAIL_REASONS order."""
+    if isinstance(value, str):
+        value = value.replace(";", ",").split(",")
+    return clean_reasons(value if isinstance(value, list | tuple) else [])
+
+
+def pass_fail(value: float) -> str:
+    return "PASS" if value >= 0.5 else "FAIL"
 
 
 @dataclass(frozen=True)
 class Pair:
     run_id: str
     key: str  # the label key
-    human: float
+    human: float  # 1 pass, 0 fail
     judge: float
-    reason: str = ""
-
-    @property
-    def binary(self) -> bool:
-        return LABEL_JUDGES[self.key].scale == "binary"
+    reason: str = ""  # the judge's comment
 
     @property
     def agrees(self) -> bool:
-        """Exact for yes/no; within one point for 1-5."""
-        if self.binary:
-            return round(self.human) == round(self.judge)
-        return abs(self.human - self.judge) <= 1
+        return pass_fail(self.human) == pass_fail(self.judge)
 
 
-def ranks(values: list[float]) -> list[float]:
-    """Average ranks (1-based), ties sharing their mean rank."""
-    order = sorted(range(len(values)), key=lambda i: values[i])
-    result = [0.0] * len(values)
-    i = 0
-    while i < len(order):
-        j = i
-        while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
-            j += 1
-        for k in range(i, j + 1):
-            result[order[k]] = (i + j) / 2 + 1
-        i = j + 1
-    return result
-
-
-def pearson(xs: list[float], ys: list[float]) -> float | None:
-    """Pearson's r; None with fewer than 2 pairs or no variation."""
-    if len(xs) != len(ys) or len(xs) < 2:
+def cohen_kappa(pairs: list[Pair]) -> float | None:
+    """Cohen's kappa for pass/fail; None with no pairs or when both always say the same
+    thing (chance agreement 1)."""
+    if not pairs:
         return None
-    mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
-    cov = sum((x - mx) * (y - my) for x, y in zip(xs, ys, strict=True))
-    vx = sum((x - mx) ** 2 for x in xs)
-    vy = sum((y - my) ** 2 for y in ys)
-    if vx == 0 or vy == 0:
+    n = len(pairs)
+    observed = sum(p.agrees for p in pairs) / n
+    human_pass = sum(p.human >= 0.5 for p in pairs) / n
+    judge_pass = sum(p.judge >= 0.5 for p in pairs) / n
+    chance = human_pass * judge_pass + (1 - human_pass) * (1 - judge_pass)
+    if chance >= 1:
         return None
-    return cov / (vx * vy) ** 0.5
-
-
-def spearman(xs: list[float], ys: list[float]) -> float | None:
-    return pearson(ranks(xs), ranks(ys))
+    return (observed - chance) / (1 - chance)
 
 
 @dataclass
 class KeyAgreement:
     key: str
     n: int
-    agreement: float | None  # share of pairs that agree
-    exact: float | None  # share with the same score
-    correlation: float | None  # Spearman
-    mean_human: float | None
-    mean_judge: float | None
+    agreement: float | None  # share with the same pass/fail
+    kappa: float | None
+    human_pass: float | None  # your pass rate
+    judge_pass: float | None
+    judge_pass_human_fail: int  # the judge is too lenient here
+    judge_fail_human_pass: int  # the judge is too strict here
     disagreements: list[Pair]
 
 
@@ -414,23 +427,50 @@ def agreement_by_key(pairs: Iterable[Pair]) -> list[KeyAgreement]:
     report = []
     for key in sorted(grouped):
         ps = grouped[key]
-        humans, judges = [p.human for p in ps], [p.judge for p in ps]
+        n = len(ps)
         report.append(
             KeyAgreement(
                 key=key,
-                n=len(ps),
-                agreement=sum(p.agrees for p in ps) / len(ps),
-                exact=sum(round(p.human) == round(p.judge) for p in ps) / len(ps),
-                correlation=spearman(humans, judges),
-                mean_human=sum(humans) / len(ps),
-                mean_judge=sum(judges) / len(ps),
+                n=n,
+                agreement=sum(p.agrees for p in ps) / n,
+                kappa=cohen_kappa(ps),
+                human_pass=sum(p.human >= 0.5 for p in ps) / n,
+                judge_pass=sum(p.judge >= 0.5 for p in ps) / n,
+                judge_pass_human_fail=sum(p.judge >= 0.5 > p.human for p in ps),
+                judge_fail_human_pass=sum(p.human >= 0.5 > p.judge for p in ps),
                 disagreements=[p for p in ps if not p.agrees],
             )
         )
     return report
 
 
-def format_agreement(report: list[KeyAgreement]) -> str:
+@dataclass
+class ReasonCounts:
+    """How often each fail reason came up, once per run: yours and the judges'."""
+
+    human: Counter[str]
+    judge: Counter[str]
+
+
+def reason_counts(runs: Iterable[tuple[list[str], list[str]]]) -> ReasonCounts:
+    """``runs``: (your fail reasons, the judges' fail reasons) per labelled run."""
+    human: Counter[str] = Counter()
+    judge: Counter[str] = Counter()
+    for mine, theirs in runs:
+        human.update(set(mine))
+        judge.update(set(theirs))
+    return ReasonCounts(human, judge)
+
+
+def top_reasons(counts: Counter[str], limit: int = len(FAIL_REASONS)) -> str:
+    """ "generic 3, too_long 1" (most common first, ties in chip order); "none" when empty."""
+    order = {r: i for i, r in enumerate(FAIL_REASONS)}
+    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], order.get(kv[0], 99)))
+    shown = [f"{r} {n}" for r, n in ranked[:limit] if n]
+    return ", ".join(shown) or "none"
+
+
+def format_agreement(report: list[KeyAgreement], reasons: ReasonCounts | None = None) -> str:
     def pct(v: float | None) -> str:
         return "-" if v is None else f"{v:.0%}"
 
@@ -438,19 +478,26 @@ def format_agreement(report: list[KeyAgreement]) -> str:
         return "-" if v is None else f"{v:.2f}"
 
     if not report:
-        return "No labelled runs with a judge score yet: label runs in the queue first."
-    lines = ["key                   n   agree  exact  spearman  mean human  mean judge"]
+        return "No labelled runs with a judge answer yet: label runs in the queue first."
+    lines = [
+        "key                     n   agree  kappa  you pass  judge pass  "
+        "judge pass/you fail  judge fail/you pass"
+    ]
     for r in report:
         lines.append(
-            f"{r.key:<20}  {r.n:<3} {pct(r.agreement):>5}  {pct(r.exact):>5}  "
-            f"{num(r.correlation):>8}  {num(r.mean_human):>10}  {num(r.mean_judge):>10}"
+            f"{r.key:<22}  {r.n:<3} {pct(r.agreement):>5}  {num(r.kappa):>5}  "
+            f"{pct(r.human_pass):>8}  {pct(r.judge_pass):>10}  "
+            f"{r.judge_pass_human_fail:>19}  {r.judge_fail_human_pass:>19}"
         )
     for r in report:
         for p in r.disagreements:
             lines.append(
-                f"  disagree {r.key} run {p.run_id}: you {p.human:g}, judge {p.judge:g}"
-                + (f" ({p.reason})" if p.reason else "")
+                f"  disagree {r.key} run {p.run_id}: you {pass_fail(p.human)}, "
+                f"judge {pass_fail(p.judge)}" + (f" ({p.reason})" if p.reason else "")
             )
+    if reasons is not None:
+        lines.append(f"Most common fail reasons (runs): you: {top_reasons(reasons.human)}")
+        lines.append(f"                                 judge: {top_reasons(reasons.judge)}")
     return "\n".join(lines)
 
 
@@ -471,11 +518,10 @@ def llm_prompts(llm_inputs: dict[str, Any] | None) -> list[str]:
 
 
 def judge_value(results: dict[str, dict[str, Any]], key: str) -> tuple[float, str] | None:
-    """The judge's raw score for a label key, and its comment. label_spoiler_safe counts
-    as safe only when the spoiler judge AND (when it applied) the invented-plot judge
-    say safe."""
-    judge = LABEL_JUDGES[key]
-    keys = [judge.key]
+    """The judges' pass (1) or fail (0) for a label key, and the deciding comment.
+    label_spoiler_safe passes only when the spoiler judge AND (when it applied) the
+    invented-plot judge pass."""
+    keys = [LABEL_JUDGES[key].key]
     if key == "label_spoiler_safe":
         keys.append("discuss_no_invented_plot")
     scored = [(results[k]["score"], results[k].get("comment", "")) for k in keys if k in results]
@@ -483,13 +529,22 @@ def judge_value(results: dict[str, dict[str, Any]], key: str) -> tuple[float, st
     if not scored:
         return None
     score, comment = min(scored, key=lambda sc: sc[0])
-    return float(raw_from_normalised(judge, score)), comment
+    return (1.0 if score >= 0.5 else 0.0), comment
+
+
+def judge_fail_reasons(results: dict[str, dict[str, Any]]) -> list[str]:
+    """Every chip the judges gave on a run's failed answers."""
+    found: list[str] = []
+    for result in results.values():
+        if isinstance(result.get("score"), int | float) and result["score"] < 0.5:
+            found += fail_reasons_from_comment(result.get("comment"))
+    return clean_reasons(found)
 
 
 def judge_pairs(
     run_id: str, human: dict[str, float], results: dict[str, dict[str, Any]]
 ) -> list[Pair]:
-    """One Pair per label key Mark scored and a judge scored on the same run."""
+    """One Pair per label key Mark answered and a judge answered on the same run."""
     pairs = []
     for key, value in human.items():
         if key not in LABEL_JUDGES:

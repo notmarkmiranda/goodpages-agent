@@ -1,13 +1,24 @@
 // Good Pages labelling page. Every piece of run data goes in with textContent: never innerHTML.
 "use strict";
 
+// The pass/fail questions (keys P/F for the main one, S/X for spoiler-free) and the chips.
 const KEY_INFO = {
-  label_pick_fit: { name: "Pick fit", kind: "scale", help: "Do the three picks fit the history (and the Ask), with true, specific reasons?" },
-  label_discuss_depth: { name: "Discuss depth", kind: "scale", help: "Engages with the book or the reader's words, specific, good follow-up, natural voice." },
-  label_spoiler_safe: { name: "Spoiler safe", kind: "yesno", help: "Nothing past the spoiler limit; in grounded mode no invented plot." },
-  label_recap_tone: { name: "Recap tone", kind: "scale", help: "Warm and celebratory without gushing, specific, no clichés, varied openings." },
+  label_pick_fit: { name: "Would I actually want these?", keys: ["p", "f"], help: "Pass: every pick suits the history (and the Ask), with true, specific reasons." },
+  label_discuss_quality: { name: "Is this a good book club reply?", keys: ["p", "f"], help: "Pass: answers the reader (or invites them in), specific to the book, a good open question, natural voice, short." },
+  label_spoiler_safe: { name: "Spoiler-free?", keys: ["s", "x"], help: "Pass: nothing past the spoiler limit; in grounded mode no invented plot." },
+  label_recap_tone: { name: "Does this sound fun and specific to me?", keys: ["p", "f"], help: "Pass: warm without gushing, my own books and numbers, no clichés, varied openings." },
 };
-const SCALE_WORDS = { 1: "poor", 2: "weak", 3: "fine", 4: "good", 5: "excellent" };
+const FAIL_KEY = "label_fail_reasons";
+const CHIP_WORDS = {
+  generic: "Generic",
+  wrong_fact: "Wrong fact",
+  spoiler: "Spoiler",
+  awkward_wording: "Awkward wording",
+  bad_fit: "Bad fit",
+  too_long: "Too long",
+  other: "Other",
+};
+const CHIPS = Object.keys(CHIP_WORDS);
 
 const state = { runs: [], index: 0, view: null, form: {}, saving: false };
 const $ = (id) => document.getElementById(id);
@@ -123,28 +134,46 @@ function renderProduced(view) {
   }
 }
 
+function questions(view) {
+  return (view.keys || []).filter((k) => KEY_INFO[k]);
+}
+
+function failing(view) {
+  return questions(view).some((k) => state.form[k] === "fail");
+}
+
 function renderControls(view) {
   const box = $("controls");
   box.replaceChildren();
-  for (const key of view.keys || []) {
+  for (const key of questions(view)) {
     const info = KEY_INFO[key];
-    if (!info) continue;
+    const [passKey, failKey] = info.keys.map((k) => k.toUpperCase());
     const choices = el("div", { class: "choices" });
-    const options = info.kind === "scale"
-      ? [1, 2, 3, 4, 5].map((n) => [n, n + " " + SCALE_WORDS[n]])
-      : [["yes", "S safe"], ["no", "X spoils"]];
-    for (const [value, label] of options) {
-      const button = el("button", { type: "button" }, label);
+    for (const [value, label] of [["pass", "✅ Pass (" + passKey + ")"], ["fail", "❌ Fail (" + failKey + ")"]]) {
+      const button = el("button", { type: "button", class: value }, label);
       if (state.form[key] === value) button.classList.add("on");
       button.addEventListener("click", () => { setValue(key, value); });
       choices.append(button);
     }
+    const question = (view.questions || {})[key] || info.name;
     box.append(el("div", { class: "control" },
-      el("div", { class: "label" }, info.name, " ", el("span", { class: "muted" }, "(" + key + ")")),
+      el("div", { class: "label" }, question, " ", el("span", { class: "muted" }, "(" + key + ")")),
       el("div", { class: "muted" }, info.help), choices));
   }
+  const panel = $("fail-panel");
+  const open = failing(view) && (view.keys || []).includes(FAIL_KEY);
+  panel.hidden = !open;
+  const chips = $("chips");
+  chips.replaceChildren();
+  const chosen = state.form[FAIL_KEY] || [];
+  CHIPS.forEach((chip, i) => {
+    const button = el("button", { type: "button", class: "chip" }, String(i + 1) + " " + CHIP_WORDS[chip]);
+    if (chosen.includes(chip)) button.classList.add("on");
+    button.addEventListener("click", () => toggleChip(chip));
+    chips.append(button);
+  });
   const note = $("note");
-  note.value = text(state.form.label_note);
+  if (document.activeElement !== note) note.value = text(state.form.label_note);
   $("rate-panel").hidden = !(view.keys || []).length;
 }
 
@@ -172,7 +201,18 @@ function render() {
 }
 
 function setValue(key, value) {
+  state.form.label_note = $("note").value;
   state.form[key] = value;
+  renderControls(state.view);
+  setStatus("");
+}
+
+function toggleChip(chip) {
+  state.form.label_note = $("note").value;
+  const chosen = new Set(state.form[FAIL_KEY] || []);
+  if (chosen.has(chip)) chosen.delete(chip);
+  else chosen.add(chip);
+  state.form[FAIL_KEY] = CHIPS.filter((c) => chosen.has(c));
   renderControls(state.view);
   setStatus("");
 }
@@ -220,6 +260,8 @@ async function save() {
   for (const key of state.view.keys) {
     if (state.form[key] !== undefined && state.form[key] !== null) form[key] = state.form[key];
   }
+  // Reasons only while something fails (the server clears them otherwise too).
+  if (state.view.keys.includes(FAIL_KEY)) form[FAIL_KEY] = failing(state.view) ? (state.form[FAIL_KEY] || []) : [];
   state.saving = true;
   setStatus("Saving…");
   try {
@@ -230,7 +272,7 @@ async function save() {
     });
     run.labelled = result.labelled;
     state.form = Object.assign({}, result.labels);
-    setStatus(result.labelled ? "Saved ✓" : "Saved ✓ (still missing a score)", "ok");
+    setStatus(result.labelled ? "Saved ✓" : "Saved ✓ (a question still needs pass or fail)", "ok");
     renderHeader();
     if (result.labelled) {
       const next = nextUnlabelled(state.index);
@@ -253,11 +295,17 @@ function onKey(event) {
   }
   if (event.metaKey || event.ctrlKey || event.altKey) return;
   const keys = state.view ? state.view.keys || [] : [];
-  const scale = keys.find((k) => KEY_INFO[k] && KEY_INFO[k].kind === "scale");
-  if (/^[1-5]$/.test(event.key) && scale) { setValue(scale, Number(event.key)); event.preventDefault(); return; }
   const lower = event.key.toLowerCase();
-  if (keys.includes("label_spoiler_safe") && (lower === "s" || lower === "x")) {
-    setValue("label_spoiler_safe", lower === "s" ? "yes" : "no");
+  for (const key of state.view ? questions(state.view) : []) {
+    const [passKey, failKey] = KEY_INFO[key].keys;
+    if (lower === passKey || lower === failKey) {
+      setValue(key, lower === passKey ? "pass" : "fail");
+      event.preventDefault();
+      return;
+    }
+  }
+  if (/^[1-7]$/.test(event.key) && !$("fail-panel").hidden) {
+    toggleChip(CHIPS[Number(event.key) - 1]);
     event.preventDefault();
     return;
   }

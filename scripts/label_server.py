@@ -9,14 +9,17 @@ Serves scripts/label_ui/ and a small JSON API on 127.0.0.1 only:
     GET  /api/run/<id>    one run's view (what the reader asked or saw, what the AI
                           produced; rebuilt from the trace like judge_agreement.py)
                           and its current labels
-    POST /api/label       {"run_id": ..., "labels": {"label_pick_fit": 4, ...}}
+    POST /api/label       {"run_id": ..., "labels": {"label_pick_fit": "fail",
+                           "label_fail_reasons": ["generic"], "label_note": "..."}}
 
-Saving posts the queue rubric's feedback keys (label_pick_fit, label_discuss_depth,
-label_spoiler_safe, label_recap_tone, label_note) on the run, source "label-page":
-an existing label for a key is updated, otherwise it's created with a
-deterministic id (uuid5 of run id and key), so nothing is duplicated. A run whose
-keys are all labelled is marked completed in the queue. Needs LANGSMITH_API_KEY
-(.env).
+Saving posts the queue rubric's feedback keys on the run, source "label-page":
+pass/fail per question (label_pick_fit, label_discuss_quality +
+label_spoiler_safe, label_recap_tone: score 1/0, value "pass"/"fail"), the fail
+reasons on any fail (label_fail_reasons: comma-separated chips, no score) and
+label_note. An existing label for a key is updated, otherwise it's created with
+a deterministic id (uuid5 of run id and key), so nothing is duplicated. A run
+whose questions all have pass or fail is marked completed in the queue. Needs
+LANGSMITH_API_KEY (.env).
 """
 
 import argparse
@@ -172,8 +175,7 @@ class Store:
         now = self._feedback([run_id]).get(run_id, {})
         # Writes can take a moment to show up in list_feedback: trust what we just wrote.
         for w in writes:
-            shown = w.value if w.score is None or w.key in lp.YES_NO_KEYS else int(w.score)
-            now[w.key] = lp.Label(w.feedback_id, shown, "~")
+            now[w.key] = lp.Label(w.feedback_id, w.shown, "~")
         done = lp.is_labelled(kind, now)
         completed = False
         if done and row.get("queue_run_id"):

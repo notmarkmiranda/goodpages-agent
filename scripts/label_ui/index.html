@@ -31,6 +31,10 @@
     <h2>Your labels</h2>
     <form id="form" autocomplete="off">
       <div id="controls"></div>
+      <div id="fail-panel" class="fail-panel" hidden>
+        <div class="label">Why did it fail? <span class="muted">(1–7 toggle)</span></div>
+        <div id="chips" class="choices"></div>
+      </div>
       <label class="note">Note <span class="muted">(N)</span>
         <textarea id="note" rows="3" placeholder="Anything a judge should learn from this run"></textarea>
       </label>
@@ -39,7 +43,7 @@
         <span id="status" class="status" aria-live="polite"></span>
       </div>
     </form>
-    <p class="keys muted">Keys: 1–5 score · S safe / X spoiler · N note · Enter save and next unlabelled · ← → previous / next</p>
+    <p class="keys muted">Keys: P pass / F fail · S spoiler-free / X spoils (Discuss) · 1–7 fail reasons (on a fail) · N note · Enter save and next unlabelled · ← → previous / next</p>
   </section>
 </main>
 <script src="/app.js"></script>

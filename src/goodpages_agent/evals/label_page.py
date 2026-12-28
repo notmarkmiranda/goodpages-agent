@@ -5,7 +5,9 @@ the AI produced) from the run's inputs, outputs and its model calls' prompts,
 reusing the trace rebuilding in ``labels`` that scripts/judge_agreement.py uses;
 reads Mark's existing labels from feedback rows; and turns a saved form into
 feedback writes (update the existing label for a key, else create one with a
-deterministic id) using the queue rubric's keys.
+deterministic id) using the queue rubric's keys: pass/fail per question (1/0,
+value "pass"/"fail"), the fail-reason chips (``label_fail_reasons``, a
+comma-separated value, no score) and the note.
 """
 
 from collections.abc import Iterable
@@ -14,12 +16,12 @@ from typing import Any
 
 from goodpages_agent.domain.feedback import feedback_id
 from goodpages_agent.evals import labels
+from goodpages_agent.evals.judges import FAIL_REASONS
 
 SOURCE = "label-page"
 MAX_NOTE_CHARS = 2000
-SCALE_KEYS = frozenset({"label_recap_tone", "label_discuss_depth", "label_pick_fit"})
-YES_NO_KEYS = frozenset({"label_spoiler_safe"})
-ALL_KEYS = [*labels.LABEL_JUDGES, labels.NOTE_KEY]
+PASS_FAIL_KEYS = frozenset(labels.LABEL_JUDGES)
+ALL_KEYS = [*labels.LABEL_JUDGES, labels.FAIL_REASONS_KEY, labels.NOTE_KEY]
 
 MONTHS = [
     "January",
@@ -38,9 +40,10 @@ MONTHS = [
 
 
 def keys_for(kind: str) -> list[str]:
-    """The label keys for a run's kind (the note always applies to a labelable kind)."""
+    """The label keys for a run's kind: its pass/fail questions, then the fail reasons
+    and the note (both for any labelable kind)."""
     scored = labels.LABELS_FOR_KIND.get(kind)
-    return [*scored, labels.NOTE_KEY] if scored else []
+    return [*scored, labels.FAIL_REASONS_KEY, labels.NOTE_KEY] if scored else []
 
 
 def label_feedback_id(run_id: str, key: str) -> str:
@@ -238,6 +241,8 @@ def run_view(
         "kind": kind,
         "badge": badge(kind, labels.request_of(inputs)),
         "keys": keys_for(kind),
+        "questions": {k: labels.QUESTIONS[k] for k in labels.LABELS_FOR_KIND.get(kind, [])},
+        "failReasons": list(FAIL_REASONS),
     }
     if kind == "picks":
         view |= picks_view(inputs, outputs)
@@ -256,19 +261,20 @@ def run_view(
 @dataclass(frozen=True)
 class Label:
     feedback_id: str
-    value: Any  # 1-5, "yes"/"no" or the note text
+    value: Any  # "pass"/"fail", a list of chips, or the note text
     created_at: str = ""
 
 
 def ui_value(key: str, score: Any, value: Any, comment: Any) -> Any:
+    """A feedback row's value as the page shows it; None when there's nothing usable."""
     if key == labels.NOTE_KEY:
         return value if isinstance(value, str) else (comment if isinstance(comment, str) else "")
+    if key == labels.FAIL_REASONS_KEY:
+        return labels.parse_fail_reasons(value if value is not None else comment)
     raw = labels.label_value(key, {"score": score, "value": value})
     if raw is None:
         return None
-    if key in YES_NO_KEYS:
-        return "yes" if raw >= 0.5 else "no"
-    return int(round(raw))
+    return "pass" if raw >= 0.5 else "fail"
 
 
 def current_labels(rows: Iterable[dict[str, Any]]) -> dict[str, dict[str, Label]]:
@@ -290,9 +296,10 @@ def current_labels(rows: Iterable[dict[str, Any]]) -> dict[str, dict[str, Label]
 
 
 def is_labelled(kind: str, have: dict[str, Label] | None) -> bool:
-    """Every scored key for the kind has a label (the note is optional)."""
+    """Every question for the kind has pass or fail (reasons and the note are optional)."""
     needed = labels.LABELS_FOR_KIND.get(kind)
-    return bool(needed) and all(k in (have or {}) for k in needed)
+    have = have or {}
+    return bool(needed) and all(k in have and have[k].value in ("pass", "fail") for k in needed)
 
 
 def progress(runs: Iterable[dict[str, Any]]) -> dict[str, int]:
@@ -309,6 +316,11 @@ class Write:
     score: float | None
     value: str | None
 
+    @property
+    def shown(self) -> Any:
+        """The value as the page shows it (what ``current_labels`` would read back)."""
+        return ui_value(self.key, self.score, self.value, None)
+
 
 class LabelError(ValueError):
     pass
@@ -318,16 +330,17 @@ def parse_value(key: str, raw: Any) -> tuple[float | None, str | None] | None:
     """(score, value) for a form value; None when the field is empty (nothing to save)."""
     if raw is None:
         return None
-    if key in SCALE_KEYS:
-        if isinstance(raw, bool) or not isinstance(raw, int | float) or raw != int(raw):
-            raise LabelError(f"{key} must be a whole number from 1 to 5")
-        if not 1 <= raw <= 5:
-            raise LabelError(f"{key} must be from 1 to 5")
-        return float(raw), None
-    if key in YES_NO_KEYS:
-        if raw not in ("yes", "no"):
-            raise LabelError(f"{key} must be yes or no")
-        return (1.0 if raw == "yes" else 0.0), raw
+    if key in PASS_FAIL_KEYS:
+        if raw not in ("pass", "fail"):
+            raise LabelError(f"{key} must be pass or fail")
+        return (1.0 if raw == "pass" else 0.0), raw
+    if key == labels.FAIL_REASONS_KEY:
+        if not isinstance(raw, list) or not all(isinstance(r, str) for r in raw):
+            raise LabelError("label_fail_reasons must be a list of fail reasons")
+        unknown = sorted(set(raw) - set(FAIL_REASONS))
+        if unknown:
+            raise LabelError(f"unknown fail reason: {', '.join(unknown)}")
+        return None, ",".join(labels.parse_fail_reasons(raw))
     if key == labels.NOTE_KEY:
         if not isinstance(raw, str):
             raise LabelError("label_note must be text")
@@ -339,7 +352,9 @@ def label_writes(
     run_id: str, kind: str, form: dict[str, Any], have: dict[str, Label] | None
 ) -> list[Write]:
     """The feedback writes for a saved form: only the kind's keys; unchanged values and
-    empty fields are skipped (an empty note clears an existing one, never creates one)."""
+    empty fields are skipped (an empty note or reason list clears an existing one, never
+    creates one). Fail reasons only stand while a question fails: when every answered
+    question passes they're cleared."""
     allowed = keys_for(kind)
     if not allowed:
         raise LabelError(f"runs of kind {kind} aren't labelled")
@@ -347,6 +362,15 @@ def label_writes(
     if extra:
         raise LabelError(f"not a key for {kind}: {', '.join(sorted(extra))}")
     have = have or {}
+    form = dict(form)
+    answers = {
+        k: form[k] if form.get(k) is not None else getattr(have.get(k), "value", None)
+        for k in labels.LABELS_FOR_KIND[kind]
+    }
+    if "fail" not in answers.values() and (
+        form.get(labels.FAIL_REASONS_KEY) or labels.FAIL_REASONS_KEY in have
+    ):
+        form[labels.FAIL_REASONS_KEY] = []
     writes = []
     for key in allowed:
         parsed = parse_value(key, form.get(key))
@@ -354,18 +378,16 @@ def label_writes(
             continue
         score, value = parsed
         existing = have.get(key)
-        shown = value if score is None or key in YES_NO_KEYS else int(score)
-        if existing is not None and existing.value == shown:
-            continue
-        if existing is None and key == labels.NOTE_KEY and not value:
-            continue
-        writes.append(
-            Write(
-                key,
-                existing.feedback_id if existing else label_feedback_id(run_id, key),
-                existing is not None,
-                score,
-                value,
-            )
+        write = Write(
+            key,
+            existing.feedback_id if existing else label_feedback_id(run_id, key),
+            existing is not None,
+            score,
+            value,
         )
+        if existing is not None and existing.value == write.shown:
+            continue
+        if existing is None and score is None and not value:
+            continue
+        writes.append(write)
     return writes

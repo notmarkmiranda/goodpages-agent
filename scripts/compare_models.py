@@ -9,8 +9,10 @@
 Runs the same pipeline once per model on the same examples, each as its own
 experiment named ``compare-<dataset>-<stamp>-<model>`` (one shared prefix,
 metadata {model, agent_version, comparison}), then prints a table: code
-evaluator averages, judge averages (--judges), latency p50/p95 per example,
-tokens per example and the cost LangSmith priced the runs at (when it has).
+evaluator averages, judge pass rates in % (--judges; each judge answers pass
+or fail), latency p50/p95 per example, tokens per example and the cost
+LangSmith priced the runs at (when it has); then each model's top judge fail
+reasons.
 
 - recap, discuss: the agent's own pipeline (domain/recap_writer, domain/discuss_writer)
   on each example's facts or book data; no Good Pages, no token.
@@ -267,7 +269,7 @@ async def dry_run(
 
 
 def _result_dict(result: Any) -> dict[str, Any]:
-    return {"key": result.key, "score": result.score}
+    return {"key": result.key, "score": result.score, "comment": result.comment}
 
 
 async def experiment(
