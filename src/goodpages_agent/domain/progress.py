@@ -76,6 +76,11 @@ def plain_reason(problem: str) -> str:
         return "Used a number that isn't in your data"
     if p.startswith("reason doesn't name"):
         return "The reason didn't name a book or author you've read"
+    if p.startswith("reason leans on "):
+        book = p.removeprefix("reason leans on ").split(", which the reader rated")[0]
+        return _trim(f"The reason leaned on {book}, which you didn't love")
+    if p.startswith(("reason must point to a book the reader rated", "the reader hasn't rated")):
+        return "The reason didn't point to a book you loved"
     if p.startswith("it's on the reader's Up next shelf"):
         return "Already on your Up next shelf"
     if p.startswith("upNextBookId is not on"):

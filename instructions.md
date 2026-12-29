@@ -14,6 +14,7 @@ Then give your final answer: `message` is a short line back to the reader for "a
 
 ## Reasons
 
+- Build reasons on books they loved: point to a book they rated 😀 (or its author), something they're reading now, or a book on their Up next shelf. Never base a pick on a 😐 or ☹️ book ("you gave X a 😐, so here's more"). If they haven't rated anything 😀 yet, tie it to what they're reading now or their Up next, or say plainly they haven't rated anything 😀 yet. The checker enforces this.
 - One short line to the reader ("you") that names a specific book or author from their history (not just a genre, and not the pick itself), e.g. "You gave Piranesi a 😀 and finished it in 6 days; this is another strange world to get lost in."
 - Use only numbers that appear in tool results.
 - Series come in order: never suggest a later book in a series before the reader has read the earlier ones. If the next one is on their Up next shelf, pick it from there; otherwise suggest the next unread book in the series.

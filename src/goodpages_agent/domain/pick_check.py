@@ -22,7 +22,7 @@ from goodpages_agent.domain.never_suggest import NeverSuggest
 from goodpages_agent.domain.numbers import numbers_in_data, numbers_in_text
 from goodpages_agent.domain.pace import pace_note
 from goodpages_agent.domain.pick_rules import MAX_PICKS, UP_NEXT_FILL_REASON, pick_set_violations
-from goodpages_agent.domain.reason_checks import history_facts, reason_problems
+from goodpages_agent.domain.reason_checks import anchor_problems, history_facts, reason_problems
 from goodpages_agent.domain.types import (
     BookDetails,
     CurrentBooks,
@@ -361,7 +361,15 @@ def check_pick_set(
         problems += ask_unmet
         problems += _loan_problems(pick, data)
         problems += _series_problems(pick, data)
-        problems += reason_problems(pick, numbers | note_numbers, facts)
+        reason_issues = reason_problems(pick, numbers | note_numbers, facts)
+        problems += reason_issues
+        names_nothing = any(p.startswith("reason doesn't name") for p in reason_issues)
+        # Up next picks are anchored by the shelf itself; a reason naming nothing is
+        # already reported.
+        if not pick.from_up_next and not names_nothing:
+            problems += anchor_problems(
+                pick, data.history.books, data.current.books, data.up_next.books
+            )
         found = not _is_placeholder(draft, data, books)
         checked.append(CheckedPick(pick, problems, ask_unmet, unknown(verdicts), found))
     set_problems = pick_set_violations([c.pick for c in checked])

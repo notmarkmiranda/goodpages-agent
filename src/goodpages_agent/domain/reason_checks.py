@@ -49,3 +49,53 @@ def reason_problems(pick: Pick, available_numbers: set[float], facts: set[str]) 
     if not mentioned_facts(pick.reason, (f for f in facts if f.lower() not in own)):
         problems.append("reason doesn't name a specific book or author from the reader's history")
     return problems
+
+
+# Phrases a reason can use to say honestly that the reader hasn't loved anything yet.
+NO_LOVED_YET = ("haven't rated", "not rated", "no 😀", "nothing 😀", "haven't given", "yet to rate")
+
+
+def anchor_problems(
+    pick: Pick,
+    history: Iterable[LibraryBook],
+    current: Iterable[LibraryBook],
+    up_next: Iterable[LibraryBook],
+) -> list[str]:
+    """Reasons rest on books the reader loved (Mark, Dec 29: "I'd rather get recs
+    against good ratings instead of neutrals"). A reason may point to a 😀 book (or its
+    author), a book they're reading now, or one on their Up next shelf, never lean on a
+    😐 or ☹️ book. With no 😀 books yet, it ties to Reading now or Up next, or says
+    plainly they haven't rated anything 😀 yet."""
+    reason = pick.reason.lower()
+    own = {pick.title.lower(), short_title(pick.title).lower()}
+
+    def named(b: LibraryBook) -> bool:
+        titles = {b.title.lower(), short_title(b.title).lower()} - own
+        return any(t and t in reason for t in titles)
+
+    history = list(history)
+    loved = [b for b in history if b.rating == "up"]
+    lukewarm = [b for b in history if b.rating in ("meh", "down") and named(b)]
+    if lukewarm:
+        b = lukewarm[0]
+        face = "😐" if b.rating == "meh" else "☹️"
+        return [
+            f"reason leans on {b.title}, which the reader rated {face}: point to a book they "
+            "rated 😀, one they're reading now or one on their Up next shelf instead"
+        ]
+    loved_authors = {b.author.lower() for b in loved if b.author}
+    anchors = [*loved, *current, *up_next]
+    if any(named(b) for b in anchors) or any(a in reason for a in loved_authors):
+        return []
+    if not loved:
+        if any(p in reason for p in NO_LOVED_YET):
+            return []
+        return [
+            "the reader hasn't rated any book 😀 yet: tie the reason to something they're "
+            "reading now or on their Up next shelf, or say plainly they haven't rated "
+            "anything 😀 yet"
+        ]
+    return [
+        "reason must point to a book the reader rated 😀 (or one they're reading now or "
+        "have on their Up next shelf)"
+    ]
