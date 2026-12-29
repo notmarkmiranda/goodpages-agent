@@ -325,7 +325,8 @@ def fallback_reply(
         return f"{limit_sentence(book, limit)}{middle} Here are a few places we could start."
     if mode == "check_in":
         return check_in_sentence(book, previous, limit)
-    return f"Let me come at that another way. {limit_sentence(book, limit)}"
+    # Never restates the range (Mark, Dec 29): the opening already said it.
+    return "Let me come at that another way."
 
 
 # --- Discuss isn't available ------------------------------------------------------------

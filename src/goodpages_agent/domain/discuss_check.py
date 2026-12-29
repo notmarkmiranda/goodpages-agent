@@ -369,6 +369,37 @@ def voice_problems(texts: Iterable[str]) -> list[str]:
     return []
 
 
+# Mark (Dec 29): restating the spoiler range in every reply ("since you've finished the
+# whole book", "no spoilers") wastes words. Openings and check-ins say it once; a
+# follow-up never does (declining a spoiler, "I'll keep that for when you get there",
+# is still fine).
+LIMIT_RESTATEMENTS = (
+    "you've finished",
+    "you have finished",
+    "since you finished",
+    "whole book is fair game",
+    "whole book is open",
+    "fair game",
+    "no spoilers",
+    "spoiler-free",
+    "spoiler free",
+    "without spoilers",
+    "without spoiling",
+    "haven't started",
+    "you're about halfway",
+)
+
+
+def limit_repeat_problems(texts: Iterable[str]) -> list[str]:
+    found = [p for p in LIMIT_RESTATEMENTS if any(p in t.lower() for t in texts)]
+    if not found:
+        return []
+    return [
+        f'restates how far you can go ("{found[0]}"); the opening already said it, so '
+        "just talk about the book (declining a spoiler question is still fine)"
+    ]
+
+
 def answer_problems(
     copy: DiscussCopy,
     *,
@@ -395,6 +426,8 @@ def answer_problems(
     problems += quote_problems(texts)
     problems += other_readers_problems(texts)
     problems += voice_problems(texts)
+    if mode == "follow_up":
+        problems += limit_repeat_problems([same_quotes(t) or "" for t in texts])
     if limit <= 0:
         problems += spoiler_word_problems(texts)
     if grounded:

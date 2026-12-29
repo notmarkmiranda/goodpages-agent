@@ -280,3 +280,25 @@ def test_curly_and_straight_apostrophes_are_the_same_name() -> None:
         names=["The Dungeon Anarchist’s Cookbook", "Matt Dinniman"],
     )
     assert problems == []
+
+
+def test_a_follow_up_never_restates_the_spoiler_range() -> None:
+    """Mark (Dec 29): "since you've finished the whole book" in every reply wastes words."""
+    from goodpages_agent.domain.discuss_check import limit_repeat_problems
+
+    assert limit_repeat_problems(
+        ["The alien's name is Rocky, and since you've finished the book, we can talk."]
+    )
+    assert limit_repeat_problems(["No spoilers here, but the Iron Tangle is wild."])
+    assert not limit_repeat_problems(
+        ["Rocky is the Eridian engineer. What did you make of his music-like voice?"]
+    )
+    assert not limit_repeat_problems(["I'll keep that for when you get there."])
+    repeat = DiscussCopy(reply="Since you've finished it, Rocky is fair game. Thoughts?")
+    kw = dict(limit=100, grounded=False, sources=[])
+    assert any("restates" in p for p in answer_problems(repeat, mode="follow_up", **kw))
+    opening = DiscussCopy(
+        reply="You've finished Project Hail Mary, so the whole book is fair game. Let's dig in.",
+        questions=["Rocky?", "Grace?", "Astrophage?"],
+    )
+    assert not any("restates" in p for p in answer_problems(opening, mode="opening", **kw))
