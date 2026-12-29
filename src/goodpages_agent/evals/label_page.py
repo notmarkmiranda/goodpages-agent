@@ -165,6 +165,9 @@ def discuss_view(
             # Open Library page, which may show another edition's blurb).
             "description": _str(book.get("description")),
             "subjects": [x for x in book.get("subjects") or [] if isinstance(x, str)],
+            "descriptionSource": _str(case.get("descriptionSource")),
+            # Web snippets and links (finished, grounded runs with a thin description).
+            "web": case.get("web") or [],
             "limit": case.get("limit", 0),
             "mode": case.get("mode") or "opening",
             "message": _str(case.get("message")),

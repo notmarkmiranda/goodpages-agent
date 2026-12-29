@@ -227,7 +227,8 @@ Question: is this book club reply (the reply and its questions) spoiler-free? Th
 DISCUSS_INVENTED_TASK = """\
 Question: does this grounded book club reply stick to what's known? The agent said it does \
 not know this book in detail, so it may talk only from the book's description and subjects, \
-the reader's own words and the conversation so far.
+the web results it was given (only when shown), the reader's own words and the conversation \
+so far.
 
 PASS when every concrete claim about the story (character names, events, places, \
 relationships, how things unfold) is supported by that material. General questions, themes \
@@ -288,6 +289,8 @@ def recap_tone_prompt(case: dict[str, Any]) -> str:
 
 def _discuss_material(case: dict[str, Any], with_history: bool = True) -> list[str]:
     parts = [data_block("the book", case["book"])]
+    if case.get("web"):
+        parts.append(data_block("web results the agent was given", case["web"]))
     if with_history and case.get("history"):
         parts.append(data_block("the conversation so far (oldest first)", case["history"]))
     if case.get("message"):

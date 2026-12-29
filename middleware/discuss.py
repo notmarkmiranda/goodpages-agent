@@ -9,7 +9,9 @@ picks loop never starts:
    (get_discussions), as the reader: token from the run context, only in MCP
    request headers (tools/goodpages.py);
 2. run goodpages_agent.domain.discuss_writer.discuss: the knowledge
-   self-report, the reply, the checks, one retry, the fallback;
+   self-report, the web search (finished + grounded + thin description only,
+   when ``TAVILY_API_KEY`` is set; the key stays in the search's HTTP header),
+   the reply, the checks, one retry, the fallback;
 3. set the DiscussResponse as the run's ``structured_response``, with this
    run's id as traceId.
 
@@ -19,6 +21,7 @@ give a polite DiscussResponse saying Discuss isn't available (no model call).
 """
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -37,11 +40,12 @@ from goodpages_agent.domain.discuss import (
     request_book_id,
     unavailable_response,
 )
-from goodpages_agent.domain.discuss_writer import Assess, Write, discuss
+from goodpages_agent.domain.discuss_writer import Assess, Search, Write, discuss
 from goodpages_agent.domain.feedback import discuss_checks_feedback
 from goodpages_agent.domain.types import Discussion, DiscussMessage, LibraryBookDetails
 from goodpages_agent.tools.mcp_client import AiDisabled, GoodPagesMcp, NotFound
 from goodpages_agent.tools.views import NO_TOKEN
+from goodpages_agent.tools.web_search import search_from_env
 from middleware.feedback import post_feedback
 from middleware.picks import current_trace_id
 from tools.goodpages import with_goodpages
@@ -93,7 +97,12 @@ async def fetch_inputs(mcp: GoodPagesMcp, book_id: str) -> DiscussInputs | Unava
 
 
 async def run_discuss(
-    text: str | None, runtime: Any, assess: Assess, write: Write, trace_id: str
+    text: str | None,
+    runtime: Any,
+    assess: Assess,
+    write: Write,
+    trace_id: str,
+    search: Search | None = None,
 ) -> DiscussRun:
     """The answer to a discuss message: never raises on bad input or a refusal."""
     request = parse_discuss_request(text)
@@ -121,15 +130,21 @@ async def run_discuss(
         assess=assess,
         write=write,
         trace_id=trace_id,
+        search=search,
     )
 
 
 class DiscussMiddleware(AgentMiddleware[AgentState]):
     """Answers discuss requests with the Discuss pipeline; leaves every other run alone."""
 
-    def __init__(self, model: BaseChatModel | None = None) -> None:
+    def __init__(
+        self,
+        model: BaseChatModel | None = None,
+        search_factory: Callable[[], Search | None] = search_from_env,
+    ) -> None:
         super().__init__()
         self._model = model
+        self._search_factory = search_factory  # None from it: no key, no web search
 
     def model(self) -> BaseChatModel:
         if self._model is None:  # made on first use, so building the graph needs no key
@@ -145,7 +160,7 @@ class DiscussMiddleware(AgentMiddleware[AgentState]):
         model = self.model()
         assess = structured_call(model, KnowledgeReport)
         write = structured_call(model, DiscussCopy)
-        run = await run_discuss(text, runtime, assess, write, trace_id)
+        run = await run_discuss(text, runtime, assess, write, trace_id, self._search_factory())
         item = discuss_checks_feedback(trace_id, run.outcome, run.problems)
         if item:
             post_feedback([item])

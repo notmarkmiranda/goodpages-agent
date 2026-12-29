@@ -36,3 +36,9 @@ def feedback_poster(monkeypatch) -> RecordingPoster:
     recorder = RecordingPoster()
     monkeypatch.setattr(middleware.feedback, "poster", recorder)
     return recorder
+
+
+@pytest.fixture(autouse=True)
+def no_web_search_key(monkeypatch) -> None:
+    """No test ever reaches Tavily: the key is never set unless a test sets it."""
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)

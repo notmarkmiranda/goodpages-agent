@@ -250,3 +250,57 @@ def test_the_deployed_agent_routes_discuss_before_picks() -> None:
     kinds = [type(m) for m in middleware]
     assert kinds[:2] == [RecapMiddleware, DiscussMiddleware]
     assert kinds.index(PicksMiddleware) > 1
+
+
+def test_a_finished_unknown_book_searches_the_web_through_the_graph(example, monkeypatch):
+    """Finished, grounded, no description: one Tavily call (faked), snippets in the reply
+    prompt as DATA, the key only in Tavily's Authorization header."""
+    import httpx
+
+    from goodpages_agent.domain.web_results import WEB_LABEL
+    from goodpages_agent.tools.web_search import TavilySearch
+
+    key = "tvly-flow-SECRET"
+    wire = example("mcp-get-library-book")
+    finished = {
+        "book": {
+            **wire["book"],
+            "status": "finished",
+            "percent": 100,
+            "description": None,
+            "firstPublishYear": 2026,
+        }
+    }
+    fake = FakeGoodPages(
+        {
+            **example_outputs(example),
+            "get_library_book": finished,
+            "get_discussions": no_saved_discussion(example),
+        }
+    )
+    monkeypatch.setattr(goodpages, "make_client", fake.client_factory())
+    calls: list[httpx.Request] = []
+
+    def tavily(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        result = {"title": "Review", "url": "https://kirkusreviews.com/x", "content": "Themes."}
+        return httpx.Response(200, json={"results": [result]})
+
+    model = ScriptedChatModel(
+        messages=iter([knowledge_reply("none"), discuss_reply("What stayed with you?")]), seen=[]
+    )
+    middleware = DiscussMiddleware(
+        model=model, search_factory=lambda: TavilySearch(key, httpx.MockTransport(tavily))
+    )
+    agent = create_deep_agent(
+        model=PicksModel(messages=iter([])),
+        tools=[],
+        middleware=[middleware],
+        context_schema=AgentContext,
+    )
+    out = invoke(agent, follow_up("Just finished it!"))
+    assert len(calls) == 1 and calls[0].headers["authorization"] == f"Bearer {key}"
+    seen = json.dumps([[m.content for m in c] for c in model.seen])
+    assert WEB_LABEL in seen and "kirkusreviews.com" in seen
+    assert key not in seen and key not in json.dumps(out, default=str)
+    assert "web: yes" in out["messages"][-1].content

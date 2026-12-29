@@ -26,6 +26,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from goodpages_agent.domain.web_results import WEB_LABEL
 from goodpages_agent.evals.judges import (
     DISCUSS_QUALITY,
     DISCUSS_SPOILER_SAFE,
@@ -343,7 +344,28 @@ def discuss_input_from_trace(
         "history": history if isinstance(history, list) else [],
         "reply": response["reply"],
         "questions": list(response.get("questions") or []),
+        "web": web_from_blocks(blocks),
+        "descriptionSource": book.get("descriptionSource") if book else None,
     }
+
+
+def web_from_blocks(blocks: dict[str, Any]) -> list[dict[str, str]]:
+    """The web results the reply's prompt carried (finished, grounded runs only), as
+    {title, url, content} rows; links kept only when http(s)."""
+    rows = blocks.get(WEB_LABEL)
+    out = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        url = row.get("url") if isinstance(row.get("url"), str) else ""
+        out.append(
+            {
+                "title": row.get("title") if isinstance(row.get("title"), str) else "",
+                "url": url if url.startswith(("https://", "http://")) else "",
+                "content": row.get("content") if isinstance(row.get("content"), str) else "",
+            }
+        )
+    return out
 
 
 def guessed_mode(message: str | None, history: Any) -> str:

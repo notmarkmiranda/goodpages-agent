@@ -215,6 +215,15 @@ class KnowledgeReport(BaseModel):
     )
 
 
+def grounded_sentence(book: LibraryBookDetails) -> str:
+    """Grounded mode said briefly and naturally, handing the lead to the reader (Mark,
+    Dec 29: not "I'll stick to what you tell me and the book's basic description")."""
+    year = book.first_publish_year
+    if year is not None and year >= KNOWLEDGE_CUTOFF_YEAR:
+        return "This one came out after what I know well, so I'll follow your lead."
+    return "I don't know this one well, so I'll follow your lead."
+
+
 def is_grounded(knowledge: BookKnowledge, first_publish_year: int | None) -> bool:
     """Grounded unless the model knows the book well and it's older than the cutoff."""
     recent = first_publish_year is not None and first_publish_year >= KNOWLEDGE_CUTOFF_YEAR
@@ -302,12 +311,18 @@ def fallback_questions(book: LibraryBookDetails, limit: int, mode: Mode = "openi
 
 
 def fallback_reply(
-    book: LibraryBookDetails, limit: int, mode: Mode = "opening", previous: int | None = None
+    book: LibraryBookDetails,
+    limit: int,
+    mode: Mode = "opening",
+    previous: int | None = None,
+    grounded: bool = False,
 ) -> str:
-    """The code-built reply: two sentences for an opening (the limit, an invitation),
-    one for a check-in (the move); a follow-up adds one short line before the questions."""
+    """The code-built reply: two sentences for an opening (the limit, an invitation;
+    grounded: three, with the reader-led line between), one for a check-in (the move);
+    a follow-up adds one short line before the questions."""
     if mode == "opening":
-        return f"{limit_sentence(book, limit)} Here are a few places we could start."
+        middle = f" {grounded_sentence(book)}" if grounded else ""
+        return f"{limit_sentence(book, limit)}{middle} Here are a few places we could start."
     if mode == "check_in":
         return check_in_sentence(book, previous, limit)
     return f"Let me come at that another way. {limit_sentence(book, limit)}"

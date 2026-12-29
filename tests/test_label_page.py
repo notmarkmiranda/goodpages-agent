@@ -89,6 +89,8 @@ def test_discuss_view_reuses_the_judge_input() -> None:
         "firstPublishYear": 2025,
         "description": "A keeper of a tidal lighthouse.",
         "subjects": ["lighthouses", "unreliable narrators"],
+        "descriptionSource": None,
+        "web": [],
         "limit": 40,
         "mode": "follow-up",
         "message": "Is the narrator lying?",

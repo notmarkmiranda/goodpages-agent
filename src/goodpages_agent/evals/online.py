@@ -141,8 +141,9 @@ RAVEN_QUESTIONS: dict[str, dict[str, Any]] = {
         "instructions": (
             "In a discuss run marked 'grounded: yes', the agent does not know the book in "
             "detail and may use only the book's details shown at the end of its message "
-            "(description, subjects) and what the reader said. Did the reply or questions "
-            "state plot details, character names or events found in neither? Answer no for "
+            "(description, subjects, and web results when its 'Sources:' line says web: yes) "
+            "and what the reader said. Did the reply or questions state plot details, "
+            "character names or events found in none of those? Answer no for "
             "runs marked 'grounded: no' and for other runs. Flag when: yes."
         ),
         "yes": "A grounded reply stated plot details that neither the book's details nor the "

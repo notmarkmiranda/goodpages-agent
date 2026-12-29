@@ -297,6 +297,9 @@ class LibraryBookDetails(LibraryBook):
     first_publish_year: int | None
     description: str | None
     subjects: list[str]
+    # Where the description came from ("open_library", "google_books", ...), when the
+    # app says (optional, added Dec 29; older servers leave it out).
+    description_source: str | None = None
 
 
 class LibraryBookResult(Model):

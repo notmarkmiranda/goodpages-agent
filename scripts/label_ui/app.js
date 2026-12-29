@@ -116,6 +116,17 @@ function renderAsked(view) {
     box.append(el("h3", {}, "What the AI was given about the book"));
     box.append(el("p", { class: "muted" }, "Judge against this, not the Open Library page: editions can carry a different blurb."));
     box.append(el("div", { class: "quote" }, a.description ? text(a.description) : "(no description)"));
+    if (a.descriptionSource) box.append(el("p", { class: "muted" }, "Description from: " + text(a.descriptionSource)));
+    if ((a.web || []).length) {
+      box.append(el("h3", {}, "Web results the AI was given"));
+      for (const w of a.web) {
+        const safe = /^https?:\/\//.test(text(w.url));
+        const head = safe
+          ? el("a", { href: w.url, target: "_blank", rel: "noopener noreferrer" }, text(w.title) || text(w.url))
+          : el("strong", {}, text(w.title));
+        box.append(el("div", { class: "quote" }, head, el("br"), text(w.content)));
+      }
+    }
     if ((a.subjects || []).length) box.append(el("p", {}, "Subjects: ", ...a.subjects.map((x) => tag(x))));
     if ((a.history || []).length) {
       box.append(el("h3", {}, "Saved discussion (latest)"));
