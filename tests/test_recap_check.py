@@ -66,3 +66,10 @@ def test_a_streak_line_may_name_its_dates(example) -> None:
     assert ok.passed, ok
     wrong_day = check_recap_line(facts, "12 days in a row, from October 1 to October 14.")
     assert not wrong_day.passed and wrong_day.numbers == ["14"]
+
+
+def test_curly_and_straight_apostrophes_match_in_titles(example) -> None:
+    facts = example("year-facts")
+    facts["favorite"] = {**facts["favorite"], "title": "Carl’s Doomsday Scenario"}
+    result = check_recap_line(facts, "Carl's Doomsday Scenario was your favorite.")
+    assert result.passed, result

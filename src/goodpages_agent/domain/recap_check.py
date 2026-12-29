@@ -149,9 +149,20 @@ def _date_month_names(facts: YearFacts) -> set[str]:
     return {MONTH_NAMES[month - 1] for _, month, _ in _fact_dates(facts)}
 
 
+_SAME_QUOTES = str.maketrans({"’": "'", "‘": "'", "ʼ": "'", "“": '"', "”": '"'})
+
+
+def same_quotes(text: str | None) -> str | None:
+    """Curly and straight quotes count as the same character (found live, Dec 29: the
+    library's "Anarchist’s" vs the model's "Anarchist's" failed the grounded name check
+    and both good answers fell back)."""
+    return text.translate(_SAME_QUOTES) if text else text
+
+
 def check_recap_line(facts: YearFacts, line: str) -> FactCheck:
     """Pass only if every number and every title in the line is in the facts."""
-    titles = _titles(facts)
+    line = same_quotes(line) or ""
+    titles = {same_quotes(t) or "" for t in _titles(facts)} - {""}
     # Numbers inside a known title ("1984") aren't claims about the year.
     bad_numbers = unsupported_numbers(
         _strip_fact_dates(strip_names(line, titles), facts), numbers_in_data(facts, _NOT_CLAIMS)
@@ -161,7 +172,9 @@ def check_recap_line(facts: YearFacts, line: str) -> FactCheck:
     quoted = [q.strip(" .,!?;:") for q in _QUOTED.findall(line)]
     bad_titles = [q for q in quoted if q.lower() not in lower_titles]
     unquoted = _QUOTED.sub("|", line)
-    bad_titles += capitalised_runs(strip_names(unquoted, _known_names(facts)))
+    bad_titles += capitalised_runs(
+        strip_names(unquoted, {same_quotes(n) or "" for n in _known_names(facts)})
+    )
 
     return FactCheck(
         passed=not bad_numbers and not bad_titles, numbers=bad_numbers, titles=bad_titles

@@ -51,7 +51,7 @@ from goodpages_agent.domain.discuss import (
     Mode,
 )
 from goodpages_agent.domain.numbers import MONTH_NAMES
-from goodpages_agent.domain.recap_check import capitalised_runs, strip_names
+from goodpages_agent.domain.recap_check import capitalised_runs, same_quotes, strip_names
 
 MAX_QUOTE_WORDS = 8
 _QUOTED = re.compile(r"[\"“”]([^\"“”]+)[\"“”]")
@@ -382,6 +382,13 @@ def answer_problems(
     """Everything wrong with an answer; empty when it can be shown. ``reader_words``:
     everything the reader wrote (this book's discussion, the new message, their other
     discussions); ``names``: the book's title and author (not counted in lengths)."""
+    copy = DiscussCopy(
+        reply=same_quotes(copy.reply) or "",
+        questions=[same_quotes(q) or "" for q in copy.questions],
+    )
+    sources = [same_quotes(x) for x in sources]
+    reader_words = [same_quotes(x) for x in reader_words]
+    names = [same_quotes(x) for x in names]
     texts = [copy.reply, *copy.questions]
     problems = shape_problems(copy, mode, names)
     problems += attribution_problems(texts, reader_words)

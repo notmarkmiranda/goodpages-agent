@@ -255,3 +255,28 @@ def test_answer_problems_includes_attribution() -> None:
         answer, mode="follow_up", limit=42, grounded=False, sources=[], reader_words=READER
     )
     assert any("never said that" in p for p in problems)
+
+
+def test_curly_and_straight_apostrophes_are_the_same_name() -> None:
+    """Found live (Dec 29): the library's "Anarchist’s" vs the model's "Anarchist's"."""
+    reply = (
+        "You've finished The Dungeon Anarchist's Cookbook, so the whole book is fair game. "
+        "I don't know this one well, so I'll follow your lead."
+    )
+    good = DiscussCopy(
+        reply=reply,
+        questions=[
+            "What moment stuck with you?",
+            "How did the crawlers working together feel?",
+            "Did the mix of dungeon crawling and sci-fi work for you?",
+        ],
+    )
+    problems = answer_problems(
+        good,
+        mode="opening",
+        limit=100,
+        grounded=True,
+        sources=["The Dungeon Anarchist’s Cookbook", "Matt Dinniman", "the crawlers"],
+        names=["The Dungeon Anarchist’s Cookbook", "Matt Dinniman"],
+    )
+    assert problems == []
