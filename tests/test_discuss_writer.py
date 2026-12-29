@@ -329,4 +329,5 @@ def test_a_known_book_is_asked_for_specifics() -> None:
     writer = write(answer(INTRO, OPENING_QUESTIONS))
     run(book(), writer)
     prompt = writer.prompts[0][1]
-    assert "Be specific: name its characters, places, ideas and moments" in prompt
+    assert "Be specific about its major, well-known elements" in prompt
+    assert "never state small details" in prompt

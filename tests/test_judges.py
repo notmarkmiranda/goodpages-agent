@@ -293,3 +293,8 @@ def test_recap_tone_fails_flat_recaps_and_allows_friendly_phrases() -> None:
     """Mark (Dec 29): his own recap was 'plain and flat'; 'what a year' is fine."""
     assert "flat and FAILS as generic" in j.RECAP_TONE_TASK
     assert "what a year" not in j.CLICHES and "page-turner" not in j.CLICHES
+
+
+def test_follow_ups_need_not_ask_a_question() -> None:
+    """Dec 29: the judge failed a good follow-up for asking no question."""
+    assert "a follow-up needn't" in j.DISCUSS_QUALITY_TASK

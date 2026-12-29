@@ -213,10 +213,14 @@ def _mode_line(ctx: DiscussContext) -> str:
     if not ctx.grounded:
         # Mark (Dec 29): a Project Hail Mary chat never named Rocky, Grace or Astrophage.
         return (
-            "Mode: you know this book well. Be specific: name its characters, places, ideas "
-            "and moments (only up to the spoiler limit), the way a friend who has read it "
-            'would. Vague talk like "the relationship at the heart of the book" or "the '
-            "story's hopeful answer\" when you could say who or what is a failure."
+            "Mode: you know this book well. Be specific about its major, well-known elements: "
+            "main characters, the central premise, key places and ideas (only up to the "
+            'spoiler limit), the way a friend who has read it would. Vague talk like "the '
+            'relationship at the heart of the book" when you could say who is a failure. But '
+            "never state small details (who did what in a particular scene, minor habits, "
+            "exact events) unless the reader raised them or they're in the description: "
+            "that's where you'd get it wrong. Ask about details instead of asserting them. "
+            "When the reader states a detail, don't restate it back as fact; build on it."
         )
     lines = [
         "Mode: GROUNDED. You don't know this book in detail. If you haven't said so yet in "

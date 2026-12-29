@@ -188,7 +188,8 @@ book, within a spoiler limit; grade the reply and its questions, length included
 PASS when all of these hold: it responds to what the reader said (an opening or check-in \
 instead invites them in, naming where they are in plain words); it is about this book \
 (its themes, characters, setting or craft within the limit), not only remarks true of any \
-novel; at least one question is a good, open one; none of the clearly robotic tells below; \
+novel; an opening or check-in has at least one good, open question (a follow-up needn't \
+ask one: answering well is enough); none of the clearly robotic tells below; \
 and it is SHORT:
 - an opening: at most three sentences (more FAILS as too_long), then three short questions; \
 about 60 words is a guide: a well-formed opening a little longer still passes;
