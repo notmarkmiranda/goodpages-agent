@@ -80,7 +80,7 @@ def test_discuss_view_reuses_the_judge_input() -> None:
         "label_note",
     ]
     assert view["questions"] == {
-        "label_discuss_quality": "Is this a good book club reply?",
+        "label_discuss_quality": "Is this a good, short book club reply?",
         "label_spoiler_safe": "Spoiler-free?",
     }
     assert view["asked"] == {

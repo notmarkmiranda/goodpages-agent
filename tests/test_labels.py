@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from goodpages_agent.evals import judges
 from goodpages_agent.evals import labels as lb
 
 
@@ -168,8 +169,16 @@ def test_recap_and_picks_inputs_from_trace() -> None:
     assert lb.picks_input_from_trace(inputs, outputs) == {
         "history": "the history",
         "ask": "short",
+        "current": None,
+        "upNext": "up next",
         "picks": [{"title": "A"}],
     }
+    outputs["messages"].append(
+        {"type": "tool", "name": "get_current_books", "content": "reading The Tired Dad"}
+    )
+    case = lb.picks_input_from_trace(inputs, outputs)
+    assert case["current"] == "reading The Tired Dad"
+    assert "reading The Tired Dad" in judges.pick_fit_prompt(case)
     assert lb.picks_input_from_trace(inputs, {"structured_response": {"picks": []}}) is None
 
 
@@ -247,3 +256,30 @@ def test_agreement_by_key_and_format() -> None:
     assert "spearman" not in text.lower()
     assert "label runs" in lb.format_agreement([])
     assert lb.top_reasons(lb.Counter()) == "none"
+
+
+def test_reader_of_reads_the_verified_principal_only() -> None:
+    meta = {"langgraph_auth_user_id": "Mark@Example.com", "user_id": "x", "supabase": "t"}
+    assert lb.reader_of(meta) == "Mark@Example.com"
+    assert lb.reader_of({"user_id": "u@example.com"}) == "u@example.com"
+    assert lb.reader_of({"owner": "o@example.com"}) is None and lb.reader_of(None) is None
+
+
+def test_by_readers_keeps_marks_runs() -> None:
+    readers = lb.readers_from(" Mark@Example.com ,", ["other@example.com"])
+    assert readers == {"mark@example.com", "other@example.com", lb.MARK_READER_ID}
+    runs = [
+        lb.Candidate("1", "picks", "a", "mark@example.com"),
+        lb.Candidate("2", "picks", "b", "MARK@example.com"),
+        lb.Candidate("3", "picks", "c", "stranger@example.com"),
+        lb.Candidate("4", "picks", "d", None),
+        lb.Candidate("5", "recap", "e", lb.MARK_READER_ID),
+    ]
+    assert [c.run_id for c in lb.by_readers(runs, readers)] == ["1", "2", "5"]
+    assert lb.by_readers(runs, lb.readers_from(None)) == [runs[4]]
+
+
+def test_masked_reader() -> None:
+    assert lb.masked("mark.reader@example.com") == "mark…@example.com"
+    assert lb.masked(lb.MARK_READER_ID) == "1ea4…"
+    assert lb.masked(None) == "(none)"

@@ -9,6 +9,12 @@ Serves scripts/label_ui/ and a small JSON API on 127.0.0.1 only:
     GET  /api/run/<id>    one run's view (what the reader asked or saw, what the AI
                           produced; rebuilt from the trace like judge_agreement.py)
                           and its current labels
+    GET  /api/series/<id> series notes for the run's picks or Discuss book, fetched by the
+                          page after it renders (evals/series.py): the AI's series,
+                          position and previous/next book (anthropic:claude-sonnet-5-6,
+                          asked once per book, cached in data/series_cache.json) and
+                          Open Library "series:" tags from the trace; {"books": []} on
+                          any failure. --no-series: no model calls (tags only).
     POST /api/label       {"run_id": ..., "labels": {"label_pick_fit": "fail",
                            "label_fail_reasons": ["generic"], "label_note": "..."}}
 
@@ -20,10 +26,12 @@ label_note. An existing label for a key is updated, otherwise it's created with
 a deterministic id (uuid5 of run id and key), so nothing is duplicated. A run
 whose questions all have pass or fail stays on the page (runs are never marked done in
 the queue; labelled runs the queue dropped are listed too). Needs
-LANGSMITH_API_KEY (.env).
+LANGSMITH_API_KEY (.env); series notes need ANTHROPIC_API_KEY (else they show
+nothing).
 """
 
 import argparse
+import asyncio
 import json
 import re
 import sys
@@ -37,7 +45,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
 from goodpages_agent.evals import label_page as lp  # noqa: E402
-from goodpages_agent.evals import labels  # noqa: E402
+from goodpages_agent.evals import labels, series  # noqa: E402
 
 UI = Path(__file__).resolve().parent / "label_ui"
 STATIC = {
@@ -49,16 +57,42 @@ DEFAULT_PORT = 8765
 QUEUE_ID = "e8970a2c-2c5d-4ae4-bec2-d3c81ad75612"
 WEB_URL = "https://smith.langchain.com"
 RUN_PATH = re.compile(r"^/api/run/([0-9a-fA-F-]{36})$")
+SERIES_PATH = re.compile(r"^/api/series/([0-9a-fA-F-]{36})$")
+SERIES_CACHE = ROOT / "data" / series.CACHE_FILE  # data/ is gitignored
+SERIES_KINDS = frozenset({"picks", "discuss"})
+
+
+def real_series_call() -> series.SeriesCall:
+    """The series model, like compare_models' models: no temperature or thinking
+    arguments, json_schema structured output, room for adaptive thinking."""
+    from middleware.discuss import structured_call
+    from scripts.compare_models import STRUCTURED_METHOD, _chat
+
+    chat = _chat(series.SERIES_MODEL, max_tokens=series.SERIES_MAX_TOKENS)
+    return structured_call(chat, series.SeriesAnswer, STRUCTURED_METHOD)
+
+
 MAX_BODY = 64 * 1024
 
 
 class Store:
     """The queue, its runs and Mark's labels, through a LangSmith client."""
 
-    def __init__(self, client, queue_id: str) -> None:
+    def __init__(
+        self,
+        client,
+        queue_id: str,
+        series_factory=None,
+        series_cache: series.SeriesCache | None = None,
+    ) -> None:
         self.client = client
         self.queue_id = queue_id
         self.lock = threading.Lock()
+        # Series notes: the model is made on first use (None: --no-series or a failure).
+        self.series_factory = series_factory
+        self.series_cache = series_cache or series.SeriesCache(None)
+        self._series_call: series.SeriesCall | None = None
+        self.series_lock = threading.Lock()
         self.rows: dict[str, dict[str, Any]] = {}  # run id -> raw queue row
         self.order: list[str] = []
         self.labels: dict[str, dict[str, lp.Label]] = {}
@@ -177,6 +211,32 @@ class Store:
             "labels": {k: v.value for k, v in self.labels.get(run_id, {}).items()},
         }
 
+    def series_call(self) -> series.SeriesCall | None:
+        with self.series_lock:
+            if self._series_call is None and self.series_factory is not None:
+                try:
+                    self._series_call = self.series_factory()
+                except Exception as e:  # noqa: BLE001 - e.g. no ANTHROPIC_API_KEY
+                    print(f"series notes off: {type(e).__name__}", file=sys.stderr)
+                    self.series_factory = None
+            return self._series_call
+
+    def series(self, run_id: str) -> dict[str, Any]:
+        """Series notes for a run's picks or Discuss book; {"books": []} when none."""
+        if run_id not in self.rows:
+            self.refresh()
+        row = self.rows.get(run_id)
+        if row is None:
+            return {"books": []}
+        kind = labels.run_kind(row.get("inputs"), row.get("outputs"))
+        if kind not in SERIES_KINDS:
+            return {"books": []}
+        prompts = self.prompts(run_id) if kind in labels.PROMPT_KINDS else []
+        view = lp.run_view(row.get("inputs"), row.get("outputs"), prompts)
+        texts = series.trace_texts(row.get("outputs"), prompts)
+        books = asyncio.run(series.series_notes(view, texts, self.series_call(), self.series_cache))
+        return {"books": books}
+
     # --- saving ---
 
     def save(self, run_id: str, form: dict[str, Any]) -> dict[str, Any]:
@@ -261,6 +321,13 @@ def make_handler(store: Store):
                     return self._send(200, (UI / name).read_bytes(), ctype)
                 if path == "/api/runs":
                     return self._json(200, store.runs())
+                match = SERIES_PATH.match(path)
+                if match:
+                    try:
+                        return self._json(200, store.series(match.group(1).lower()))
+                    except Exception as e:  # noqa: BLE001 - notes are optional
+                        print(f"series notes failed: {type(e).__name__}", file=sys.stderr)
+                        return self._json(200, {"books": []})
                 match = RUN_PATH.match(path)
                 if match:
                     view = store.run(match.group(1).lower())
@@ -303,24 +370,41 @@ def find_queue_id(client) -> str:
     return str(found[0].id) if found else QUEUE_ID
 
 
-def serve(client, port: int, queue_id: str | None = None) -> ThreadingHTTPServer:
-    store = Store(client, queue_id or find_queue_id(client))
+def serve(
+    client,
+    port: int,
+    queue_id: str | None = None,
+    series_factory=None,
+    series_cache: series.SeriesCache | None = None,
+) -> ThreadingHTTPServer:
+    store = Store(client, queue_id or find_queue_id(client), series_factory, series_cache)
     return ThreadingHTTPServer(("127.0.0.1", port), make_handler(store))
 
 
 def main() -> int:
     from scripts.token_test import load_env
 
-    load_env()  # LANGSMITH_API_KEY from .env
+    load_env()  # LANGSMITH_API_KEY (and ANTHROPIC_API_KEY for series notes) from .env
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--no-browser", action="store_true", help="don't open the browser")
     parser.add_argument("--queue-id", default=None, help="default: the goodpages-labels queue")
+    parser.add_argument(
+        "--no-series",
+        action="store_true",
+        help="no AI series notes (no model calls); Open Library series tags still show",
+    )
     args = parser.parse_args()
 
     from langsmith import Client
 
-    server = serve(Client(), args.port, args.queue_id)
+    server = serve(
+        Client(),
+        args.port,
+        args.queue_id,
+        series_factory=None if args.no_series else real_series_call,
+        series_cache=series.SeriesCache(SERIES_CACHE),
+    )
     url = f"http://127.0.0.1:{args.port}/"
     print(f"Labelling {labels.QUEUE_NAME} at {url} (Ctrl-C to stop)")
     if not args.no_browser:

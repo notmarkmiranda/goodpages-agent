@@ -93,10 +93,7 @@ def history_summary(history_text: str) -> dict[str, Any]:
 
 def tool_text(run_outputs: dict[str, Any], name: str) -> str:
     """The first tool message called ``name`` in the run, or ""."""
-    for m in run_outputs.get("messages") or []:
-        if isinstance(m, dict) and m.get("type") == "tool" and m.get("name") == name:
-            return labels.message_text(m)
-    return ""
+    return labels.tool_message(run_outputs, name)
 
 
 def mark_mentioned(books: list[dict[str, Any]], reasons: list[str]) -> list[dict[str, Any]]:

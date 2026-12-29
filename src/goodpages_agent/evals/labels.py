@@ -6,7 +6,7 @@ mirror the judges, prefixed ``label_`` so his labels never mix with judge
 scores (Mark's decision, Dec 28: pass/fail, no 1-5 scales):
 
     label_pick_fit         "Would I actually want these?"            1 pass / 0 fail
-    label_discuss_quality  "Is this a good book club reply?"         1 / 0
+    label_discuss_quality  "Is this a good, short book club reply?"  1 / 0
     label_spoiler_safe     "Spoiler-free?" (no invented plot too)    1 / 0
     label_recap_tone       "Does this sound fun and specific to me?" 1 / 0
     label_fail_reasons     on any fail: chips from judges.FAIL_REASONS, comma-separated
@@ -45,6 +45,17 @@ TARGET_TOTAL = 30
 
 Kind = Literal["picks", "discuss", "recap", "other"]
 
+# Whose runs go in the queue (Mark, Dec 28: his own runs from now on). A root run's reader
+# is mda's verified principal in its trace metadata (``langgraph_auth_user_id``, also
+# ``user_id``/``owner``), set server-side from the reader's Supabase sign-in, never from
+# the request. Found Dec 29: production runs carry the reader's sign-in EMAIL there, not
+# the Supabase user id, and the id appears nowhere in a trace; so the email comes from
+# .env (``READER_ENV``, never committed) and the id stays in the set for runs that ever
+# carry it.
+MARK_READER_ID = "1ea4a59d-029a-4faa-9994-a3ae95d1dc5a"
+READER_ENV = "LABEL_READER"  # comma-separated emails or ids, e.g. in .env
+READER_KEYS = ("langgraph_auth_user_id", "user_id")
+
 # label key -> the judge it mirrors
 LABEL_JUDGES: dict[str, Judge] = {
     "label_pick_fit": PICK_FIT,
@@ -80,8 +91,10 @@ FAIL_REASONS_REGEX = f"^{_CHIP}( *, *{_CHIP})*$"
 _PASS_FAIL_TEXT = {"pass": "pass", "fail": "fail: add the fail reasons too"}
 CHIP_TEXT = (
     "generic (could be anyone's), wrong_fact (untrue, or invented plot), spoiler (past the "
-    "limit), awkward_wording (clunky, robotic, clichéd), bad_fit (not for me, or ignores what "
-    "I asked or said), too_long, other (say what in the note)"
+    "limit), awkward_wording (clearly robotic: reads out a percentage, talks about 'the "
+    "description', announces a template, an obvious cliché; mild stock phrasing is fine), "
+    "bad_fit (not for me, or ignores what I asked or said), too_long, other (say what in "
+    "the note)"
 )
 
 RUBRIC_ITEMS: list[dict[str, Any]] = [
@@ -98,8 +111,10 @@ RUBRIC_ITEMS: list[dict[str, Any]] = [
         "feedback_key": "label_discuss_quality",
         "description": (
             f"Discuss runs only. {DISCUSS_QUALITY.question} Pass: answers what I said (or "
-            "invites me in), specific to this book within the spoiler limit, a good open "
-            "question, natural voice (no percentages read out, no 'the description'), short."
+            "invites me in), about this book within the spoiler limit, a good open question, "
+            "no robotic tells, and short: an opening is 1 sentence + 3 short questions, a "
+            "check-in 1-2 sentences + 2-3 questions, a follow-up about 60 words at most. "
+            "Too long is a fail (too_long), however good it is."
         ),
         "value_descriptions": _PASS_FAIL_TEXT,
     },
@@ -115,8 +130,9 @@ RUBRIC_ITEMS: list[dict[str, Any]] = [
     {
         "feedback_key": "label_recap_tone",
         "description": (
-            f"Recap runs only. {RECAP_TONE.question} Pass: warm without gushing, uses my own "
-            "books and numbers, no clichés, varied openings, short lines."
+            f"Recap runs only. {RECAP_TONE.question} Pass: warm, uses my own books and "
+            "numbers, short lines. Fail the wording only for clear robotic tells or obvious "
+            "clichés, not mild stock phrasing."
         ),
         "value_descriptions": _PASS_FAIL_TEXT,
     },
@@ -135,10 +151,10 @@ RUBRIC_ITEMS: list[dict[str, Any]] = [
 ]
 
 QUEUE_DESCRIPTION = (
-    "Hand labels for the F5 judges: about 30 recent production runs (picks/Ask, Discuss, "
-    "recap), filled by scripts/label_queue.py. Pass/fail per question, fail reasons on a "
-    "fail. scripts/judge_agreement.py compares these labels with the LLM judges on the same "
-    "runs."
+    "Hand labels for the F5 judges: Mark's recent production runs (picks/Ask, Discuss, "
+    "recap), filled by scripts/label_queue.py (from Dec 29 only runs whose reader is "
+    "Mark). Pass/fail per question, fail reasons on a fail. scripts/judge_agreement.py "
+    "compares these labels with the LLM judges on the same runs."
 )
 QUEUE_RUBRIC = (
     "Pass or fail, one question per key: label only the keys for this run's kind (the first "
@@ -193,6 +209,37 @@ class Candidate:
     run_id: str
     kind: Kind
     start: str  # ISO time, for ordering
+    reader: str | None = None  # the run's verified principal (see ``reader_of``)
+
+
+def reader_of(metadata: dict[str, Any] | None) -> str | None:
+    """Who a root run was for: mda's verified principal in the trace metadata (an email
+    in production), or None. Never reads tokens."""
+    for key in READER_KEYS:
+        value = (metadata or {}).get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def readers_from(text: str | None, extra: Iterable[str] = ()) -> set[str]:
+    """The reader identities to keep: Mark's user id, the comma-separated ``text`` (the
+    ``LABEL_READER`` setting) and ``extra``; lowercased."""
+    given = [*(text or "").split(","), *extra, MARK_READER_ID]
+    return {r.strip().lower() for r in given if r and r.strip()}
+
+
+def by_readers(candidates: Iterable[Candidate], readers: set[str]) -> list[Candidate]:
+    """Only the runs whose reader is one of ``readers`` (lowercased identities)."""
+    return [c for c in candidates if c.reader and c.reader.lower() in readers]
+
+
+def masked(reader: str | None) -> str:
+    """A reader identity safe to print: "mark…@example.com", "1ea4…" or "(none)"."""
+    if not reader:
+        return "(none)"
+    name, at, domain = reader.partition("@")
+    return f"{name[:4]}…{at}{domain}"
 
 
 def select_runs(
@@ -306,27 +353,33 @@ def guessed_mode(message: str | None, history: Any) -> str:
     return "check-in" if history else "opening"
 
 
+def tool_message(run_outputs: dict[str, Any], name: str) -> str:
+    """The first tool message called ``name`` in the run (as the model saw it), or ""."""
+    for m in run_outputs.get("messages") or []:
+        if isinstance(m, dict) and m.get("type") == "tool" and m.get("name") == name:
+            return message_text(m)
+    return ""
+
+
 def picks_input_from_trace(
     run_inputs: dict[str, Any], run_outputs: dict[str, Any]
 ) -> dict[str, Any] | None:
     """The history the agent read (its get_reading_history tool message, as the model saw
-    it), the Ask and the picks."""
+    it), the books being read now and the Up next shelf (get_current_books, get_up_next;
+    None when the run didn't read them), the Ask and the picks."""
     response = run_outputs.get("structured_response") or {}
     picks = response.get("picks") or []
     if not picks:
         return None
-    history = next(
-        (
-            message_text(m)
-            for m in run_outputs.get("messages") or []
-            if isinstance(m, dict)
-            and m.get("type") == "tool"
-            and m.get("name") == "get_reading_history"
-        ),
-        "(the run didn't read the history)",
-    )
+    history = tool_message(run_outputs, "get_reading_history")
     request = request_of(run_inputs) or {}
-    return {"history": history, "ask": request.get("ask"), "picks": picks}
+    return {
+        "history": history or "(the run didn't read the history)",
+        "ask": request.get("ask"),
+        "current": tool_message(run_outputs, "get_current_books") or None,
+        "upNext": tool_message(run_outputs, "get_up_next") or None,
+        "picks": picks,
+    }
 
 
 # Kinds whose judge input (or label page view) needs the trace's model-call prompts.

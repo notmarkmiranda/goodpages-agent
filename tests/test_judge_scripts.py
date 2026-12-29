@@ -119,14 +119,19 @@ def test_pick_evaluators_per_dataset() -> None:
 # --- A fake LangSmith client ----------------------------------------------------------------
 
 
-def run(run_id: str, request: dict | str, response: dict, start: int, messages=None):
+READER = "reader@example.com"  # stands in for Mark's sign-in email (LABEL_READER)
+
+
+def run(run_id: str, request: dict | str, response: dict, start: int, messages=None, reader=READER):
     content = request if isinstance(request, str) else json.dumps(request)
+    metadata = {"langgraph_auth_user_id": reader, "user_id": reader, "owner": reader}
     return SimpleNamespace(
         id=run_id,
         trace_id=run_id,
         inputs={"messages": [{"type": "human", "content": content}]},
         outputs={"structured_response": response, "messages": messages or []},
         start_time=datetime(2026, 12, start, tzinfo=UTC),
+        extra={"metadata": metadata},
     )
 
 
@@ -155,6 +160,13 @@ RUNS = [
         3,
     ),
     run("r-other", "hey", {}, 4),
+    run(
+        "r-someone-else",
+        {"kind": "picks", "trigger": "weekly"},
+        {"picks": [{"title": "B", "reason": "r"}]},
+        5,
+        reader="someone@example.com",
+    ),
 ]
 
 
@@ -228,16 +240,42 @@ def test_label_queue_is_idempotent(monkeypatch, capsys) -> None:
     }
     monkeypatch.setattr(langsmith, "Client", lambda: client)
     monkeypatch.setattr(sys, "argv", ["label_queue.py"])
+    monkeypatch.setenv(lb.READER_ENV, READER.upper())
+    client.queue = ["r-old-labelled"]  # already queued, from before the reader filter
     assert label_queue.main() == 0
-    assert sorted(client.queue) == ["r-discuss", "r-picks", "r-recap"]
+    # Only Mark's runs are added; nothing queued before is removed.
+    assert sorted(client.queue) == ["r-discuss", "r-old-labelled", "r-picks", "r-recap"]
     assert client.configs == lb.FEEDBACK_CONFIGS
     assert client.config_updates == ["label_pick_fit"]
     assert client.queues[0].rubric_items == lb.RUBRIC_ITEMS
     assert label_queue.main() == 0  # again: nothing added twice, configs up to date
-    assert len(client.queue) == 3 and client.updated["name"] == lb.QUEUE_NAME
+    assert len(client.queue) == 4 and client.updated["name"] == lb.QUEUE_NAME
     assert client.config_updates == ["label_pick_fit"]
     out = capsys.readouterr().out
     assert "added 0 runs" in out and "label_discuss_depth: deleted" in out
+    assert "reader@example.com" not in out and "read…@example.com" in out  # masked
+
+
+def test_label_queue_without_a_reader_setting_adds_nothing(monkeypatch, capsys) -> None:
+    import langsmith
+
+    from scripts import label_queue
+
+    client = FakeClient()
+    monkeypatch.setattr(langsmith, "Client", lambda: client)
+    monkeypatch.delenv(lb.READER_ENV, raising=False)
+    monkeypatch.setattr(sys, "argv", ["label_queue.py"])
+    assert label_queue.main() == 0
+    assert client.queue == []
+    assert "set LABEL_READER=" in capsys.readouterr().out
+    # --all-readers: everyone's runs, as before; --reader adds one
+    monkeypatch.setattr(sys, "argv", ["label_queue.py", "--all-readers"])
+    assert label_queue.main() == 0
+    assert "r-someone-else" in client.queue
+    client.queue = []
+    monkeypatch.setattr(sys, "argv", ["label_queue.py", "--reader", "someone@example.com"])
+    assert label_queue.main() == 0
+    assert client.queue == ["r-someone-else"]
 
 
 def test_label_queue_dry_run_changes_nothing(monkeypatch, capsys) -> None:
@@ -248,6 +286,7 @@ def test_label_queue_dry_run_changes_nothing(monkeypatch, capsys) -> None:
     client = FakeClient()
     monkeypatch.setattr(langsmith, "Client", lambda: client)
     monkeypatch.setattr(sys, "argv", ["label_queue.py", "--dry-run"])
+    monkeypatch.setenv(lb.READER_ENV, READER)
     assert label_queue.main() == 0
     assert client.queue == [] and client.queues == []
     assert "chosen 3" in capsys.readouterr().out

@@ -155,10 +155,11 @@ Four layers, all in LangSmith, all scored by code in `src/goodpages_agent/evals/
 1. **Offline datasets** (`scripts/build_datasets.py`, above): `goodpages-backtest` (what you really read next), `goodpages-ask` (scripted Asks on a real snapshot), `goodpages-recap` (YearFacts edge cases and real years), `goodpages-discuss` (hand-written Discuss cases), `goodpages-pick-quality` (unlabelled).
 2. **Code evaluators** (`evals/evaluators.py`): rules with a right answer: never-suggest, the set's shape, numbers in reasons, Ask constraints, the recap fact check, the Discuss spoiler limit, grounded mode, checks and connections. `scripts/recap_eval.py` and `scripts/discuss_eval.py` run them on one model.
 3. **LLM judges** (`evals/judges.py`) for what rules can't score. Every judge is a PASS/FAIL question (Mark's decision, Dec 28: no 1-5 scales). Each prompt is a constant with explicit PASS criteria and the common FAIL patterns mapped to fail-reason chips; the judge answers a short reason, pass or fail, and on a fail the chips that apply, at temperature 0 with a stronger model than the agent's (`JUDGE_MODEL`, `anthropic:claude-sonnet-5-6`; `--judge-model` changes it). Scores are 1 pass / 0 fail; the comment reads `PASS: ...` or `FAIL (generic, too_long): ...`. The chips (`FAIL_REASONS`, the same ones you pick on the labelling page): `generic`, `wrong_fact`, `spoiler`, `awkward_wording`, `bad_fit`, `too_long`, `other`.
-   - `pick_fit`: "Would I actually want these?" Pass: every pick suits the history the agent read (and the Ask), each reason specific and true to it, three picks.
-   - `discuss_quality` (was `discuss_depth`): "Is this a good book club reply?" Pass: answers the reader (or invites them in), specific to the book within the limit, a good open question, natural voice (no percentages read out, no "the description"), short.
+   - `pick_fit`: "Would I actually want these?" Pass: every pick suits what the agent read (and the Ask), each reason specific and true to it, three picks. The judge sees the reading history, the books being read now (`get_current_books`) and the Up next shelf (`get_up_next`), as the agent read them (from the trace, or a dataset example's `toolResults` when it has them), all as DATA, so true claims like "first on your Up next shelf" or "you're reading X now" aren't judged invented (Dec 28).
+   - `discuss_quality` (was `discuss_depth`): "Is this a good, short book club reply?" (Dec 28: length is part of the question; keys unchanged). Pass: answers the reader (or invites them in), about this book within the limit, a good open question, no robotic tells, and short: an opening is one sentence plus three short questions, a check-in one or two sentences plus two or three questions, a follow-up about 60 words at most. Too long is a clear fail (`too_long`).
    - `discuss_spoiler_safe`: "Spoiler-free?" Nothing past the reader's spoiler limit, judged from what the judge knows about the book (a fail always carries `spoiler`). `discuss_no_invented_plot` (grounded replies only): every story detail is in the description, subjects or the reader's words (a fail always carries `wrong_fact`).
-   - `recap_tone`: "Does this sound fun and specific to me?" Pass: warm without gushing, the reader's own books and numbers, no clichés, varied openings, short lines (over the lines that passed the fact check).
+   - `recap_tone`: "Does this sound fun and specific to me?" Pass: warm, several lines use the reader's own books and numbers, not nearly every line opening the same way, short lines (over the lines that passed the fact check).
+   - Style calibration (Dec 28, "meet in the middle": the judge failed nearly every reply Mark passed): `recap_tone` and `discuss_quality` fail `awkward_wording` only for clearly robotic tells (`ROBOTIC_TELLS` in `judges.py`): reading out a progress percentage, talking about "the description"/"the data"/source material, template announcements ("I'll keep this spoiler-free: the premise, themes..."), and the short cliché list `CLICHES` ("what a year", "bookworm", "literary journey", "page-turner", "dive into", "delve", "tapestry", "rollercoaster"). Mild stock phrasing passes. Facts stay strict: wrong facts, spoilers and invented reader statements still fail.
 4. **Hand labels**: you label production runs; `scripts/judge_agreement.py` says how far to trust each judge.
 
 ### Model comparison
@@ -182,16 +183,16 @@ Each run needs `ANTHROPIC_API_KEY` in `.env` (the judges too); `--fake` swaps ev
 
 ```bash
 uv run python scripts/label_queue.py --dry-run   # which runs it would add
-uv run python scripts/label_queue.py             # create/update goodpages-labels, add new runs
+uv run python scripts/label_queue.py             # create/update goodpages-labels, add your new runs
 uv run python scripts/judge_agreement.py         # after labelling: judges vs your labels
 ```
 
-`label_queue.py` keeps the `goodpages-labels` annotation queue and adds up to 30 recent production runs, about 10 each of picks/Ask, Discuss and recap, filled from whatever exists; reruns add only new runs. Its rubric is pass/fail, one question per key (categorical feedback configs fail 0 / pass 1, created or updated by the script; the retired `label_discuss_depth` config is deleted):
+`label_queue.py` keeps the `goodpages-labels` annotation queue and adds up to 30 recent production runs **of yours**, about 10 each of picks/Ask, Discuss and recap, filled from whatever exists; reruns add only new runs and never remove queued ones. Whose runs: each root run's trace metadata carries mda's verified principal (`langgraph_auth_user_id`, also `user_id`), set server-side from the reader's Supabase sign-in, which in production is the reader's **email** (found Dec 29; the Supabase user id appears nowhere in a trace). So put `LABEL_READER=<your Good Pages sign-in email>` in `.env` (comma-separate several); your user id (`labels.MARK_READER_ID`) is matched too. Without it nothing new is added and the script says so. `--reader EMAIL` adds one for a run, `--all-readers` takes everyone's runs as before. The script prints readers masked (`mark…@example.com`), never in full. Its rubric is pass/fail, one question per key (categorical feedback configs fail 0 / pass 1, created or updated by the script; the retired `label_discuss_depth` config is deleted):
 
 | Kind | Question | Key |
 | --- | --- | --- |
 | Picks / Ask | Would I actually want these? | `label_pick_fit` |
-| Discuss | Is this a good book club reply? | `label_discuss_quality` |
+| Discuss | Is this a good, short book club reply? | `label_discuss_quality` |
 | Discuss | Spoiler-free? (no invented plot counts too) | `label_spoiler_safe` |
 | Recap | Does this sound fun and specific to me? | `label_recap_tone` |
 
@@ -202,6 +203,7 @@ On any fail, `label_fail_reasons` holds one or more chips (`generic`, `wrong_fac
 ```bash
 uv run python scripts/label_server.py            # http://127.0.0.1:8765, opens your browser
 uv run python scripts/label_server.py --port 9000 --no-browser
+uv run python scripts/label_server.py --no-series   # no AI series notes (no model calls)
 ```
 
 A local page over the `goodpages-labels` queue (localhost only, needs `LANGSMITH_API_KEY` in `.env`), one run at a time, faster than LangSmith's queue view. The header shows progress ("8 of 21 labelled"), the kind (Picks, Ask, Discuss, Recap) and an "Open trace" link. Each run shows what the reader asked or saw and what the AI produced, rebuilt from the trace like `judge_agreement.py` does (`evals/label_page.py`):
@@ -209,6 +211,8 @@ A local page over the `goodpages-labels` queue (localhost only, needs `LANGSMITH
 - **Picks / Ask**: the trigger, the Ask, the first line of the history the agent read and its newest books; then each pick's title, author, reason, pace note and a "from Up next" tag, and the Ask line.
 - **Discuss**: the book (title, author, year), spoiler limit, mode (opening, check-in, follow-up), the last saved messages and the reader's message; then the reply, questions and grounded / knowledge.
 - **Recap**: the year and key facts from the YearFacts the writer saw; then every card's line with passed / failed fact check, and the reader type.
+
+**Series notes** (Dec 28): after a picks or Discuss run renders, the page asks `GET /api/series/<run id>` and puts a muted note in parens next to each pick's title (and the Discuss book): the series, its position and the actual previous and next books, e.g. "(Foundation #3 of 7, per the AI; #2 is Foundation and Empire; #4 is Foundation's Edge)", "not sure" when the model is unsure, plus Open Library series tags found in the trace's data (subjects starting `series:`) as "(series: Foundation, per Open Library)". Use it to spot a pick that skips ahead in a series. The AI part is one call to `anthropic:claude-sonnet-5-6` (structured output, like `compare_models.py`) for the books not yet cached; answers, standalones included, are cached in `data/series_cache.json` (gitignored) by normalized title and author, so each book is asked once (delete the file to ask again). Needs `ANTHROPIC_API_KEY`; any failure just shows no note. `--no-series` makes no model calls (Open Library tags still show). Code: `evals/series.py`.
 
 Each question has ✅ Pass / ❌ Fail buttons. Keys: `P` / `F` pass / fail the main question, `S` / `X` spoiler-free / spoils (Discuss). When any question fails, the reason chips appear (click them, or `1`-`7` toggle them while the fail panel is open: generic, wrong fact, spoiler, awkward wording, bad fit, too long, other). `N` the note (`Esc` leaves it, `Ctrl/Cmd+Enter` saves from it), `Enter` saves and goes to the next unlabelled run, `←` / `→` previous / next. Saving posts the queue rubric's keys on the run with source `label-page`: the questions' pass/fail (`label_pick_fit`, `label_discuss_quality` + `label_spoiler_safe`, `label_recap_tone`; score 1/0, value `pass`/`fail`), `label_fail_reasons` (chips, comma-separated; cleared when everything passes) and `label_note`. An existing label for a key is updated (also ones made in LangSmith), a new one gets a deterministic id (uuid5 of run id and key), so changing a label never duplicates it. A run counts as labelled (and is marked completed in the queue) once every question for its kind has pass or fail. Then run `judge_agreement.py` as above.
 

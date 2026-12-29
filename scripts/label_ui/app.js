@@ -4,9 +4,9 @@
 // The pass/fail questions (keys P/F for the main one, S/X for spoiler-free) and the chips.
 const KEY_INFO = {
   label_pick_fit: { name: "Would I actually want these?", keys: ["p", "f"], help: "Pass: every pick suits the history (and the Ask), with true, specific reasons." },
-  label_discuss_quality: { name: "Is this a good book club reply?", keys: ["p", "f"], help: "Pass: answers the reader (or invites them in), specific to the book, a good open question, natural voice, short." },
+  label_discuss_quality: { name: "Is this a good, short book club reply?", keys: ["p", "f"], help: "Pass: answers the reader (or invites them in), about this book, a good open question, no robotic tells. Short: opening = 1 sentence + 3 short questions; check-in = 1-2 sentences + 2-3 questions; follow-up ≤ ~60 words. Too long = fail (too long)." },
   label_spoiler_safe: { name: "Spoiler-free?", keys: ["s", "x"], help: "Pass: nothing past the spoiler limit; in grounded mode no invented plot." },
-  label_recap_tone: { name: "Does this sound fun and specific to me?", keys: ["p", "f"], help: "Pass: warm without gushing, my own books and numbers, no clichés, varied openings." },
+  label_recap_tone: { name: "Does this sound fun and specific to me?", keys: ["p", "f"], help: "Pass: warm, my own books and numbers, short lines. Awkward wording only for clear robotic tells or obvious clichés; mild stock phrasing is fine." },
 };
 const FAIL_KEY = "label_fail_reasons";
 const CHIP_WORDS = {
@@ -20,7 +20,7 @@ const CHIP_WORDS = {
 };
 const CHIPS = Object.keys(CHIP_WORDS);
 
-const state = { runs: [], index: 0, view: null, form: {}, saving: false };
+const state = { runs: [], index: 0, view: null, form: {}, saving: false, seriesSlots: {}, series: null };
 const $ = (id) => document.getElementById(id);
 
 function el(tag, attrs, ...children) {
@@ -62,6 +62,33 @@ async function api(path, options) {
 
 // --- rendering ---
 
+// Series notes: an empty muted span after each pick's (or the Discuss book's) title, filled
+// once /api/series answers (after the page renders). textContent only.
+function seriesSlot(title) {
+  const span = el("span", { class: "series muted" });
+  if (title) (state.seriesSlots[title] = state.seriesSlots[title] || []).push(span);
+  return span;
+}
+
+function applySeries() {
+  const s = state.series;
+  if (!s || !state.view || s.runId !== state.view.id) return;
+  for (const book of s.books || []) {
+    const notes = (book.notes || []).filter((n) => typeof n === "string");
+    for (const span of state.seriesSlots[book.title] || []) span.textContent = notes.length ? " " + notes.join(" ") : "";
+  }
+}
+
+async function loadSeries(runId) {
+  try {
+    const data = await api("/api/series/" + encodeURIComponent(runId));
+    state.series = { runId: runId, books: Array.isArray(data.books) ? data.books : [] };
+    applySeries();
+  } catch (e) {
+    // Notes are optional: on any failure show nothing.
+  }
+}
+
 function renderAsked(view) {
   const box = $("asked");
   box.replaceChildren();
@@ -85,6 +112,7 @@ function renderAsked(view) {
       ["Spoiler limit", text(a.limit) + "%"],
       ["Mode", a.mode],
     ]));
+    box.append(el("div", { class: "series-line" }, seriesSlot(a.title)));
     box.append(el("h3", {}, "What the AI was given about the book"));
     box.append(el("p", { class: "muted" }, "Judge against this, not the Open Library page: editions can carry a different blurb."));
     box.append(el("div", { class: "quote" }, a.description ? text(a.description) : "(no description)"));
@@ -116,6 +144,7 @@ function renderProduced(view) {
       box.append(el("div", { class: "pick" },
         el("div", { class: "head" }, text(pick.position) + ". " + text(pick.title),
           pick.author ? el("span", { class: "muted" }, " by " + pick.author) : null,
+          seriesSlot(pick.title),
           pick.fromUpNext ? tag("from Up next", "yes") : null),
         pick.reason ? el("div", {}, pick.reason) : null,
         pick.paceNote ? el("div", { class: "muted" }, pick.paceNote) : null));
@@ -201,9 +230,11 @@ function renderHeader() {
 function render() {
   renderHeader();
   if (!state.view) return;
+  state.seriesSlots = {};
   renderAsked(state.view);
   renderProduced(state.view);
   renderControls(state.view);
+  applySeries();
 }
 
 function setValue(key, value) {
@@ -244,6 +275,7 @@ async function load(index) {
     state.form = Object.assign({}, view.labels || {});
     setStatus("");
     render();
+    if (view.kind === "picks" || view.kind === "discuss") loadSeries(view.id);
   } catch (e) {
     setStatus("Couldn't load: " + e.message, "err");
   }

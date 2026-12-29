@@ -10,9 +10,12 @@ fail 0 / pass 1), label_fail_reasons (freeform, comma-separated chips) and
 label_note, each with a feedback config (created, or updated when it differs;
 retired keys' configs such as label_discuss_depth are deleted). Then picks
 recent root runs from goodpages-agent-production that answered a picks,
-Discuss or recap request (about 10 of each, newest first, filled to 30 from
-whatever kinds exist) and adds the ones not already in the queue. Safe to
-rerun: runs already queued are skipped.
+Discuss or recap request FOR MARK (Dec 29: the reader is mda's verified
+principal in the trace metadata, an email; set LABEL_READER=<your Good Pages
+sign-in email> in .env, or pass --reader; --all-readers for everyone's runs),
+about 10 of each, newest first, filled to 30 from whatever kinds exist, and adds
+the ones not already in the queue. Runs already queued are never removed or
+added twice.
 
 Label in LangSmith (Annotation queues > goodpages-labels), then run
 scripts/judge_agreement.py. Needs LANGSMITH_API_KEY.
@@ -35,7 +38,12 @@ SCAN = 100  # root runs scanned (the API's page size)
 def candidates(client, project: str, scan: int = SCAN) -> list[labels.Candidate]:
     runs = client.list_runs(project_name=project, is_root=True, limit=scan)
     return [
-        labels.Candidate(str(r.id), labels.run_kind(r.inputs, r.outputs), r.start_time.isoformat())
+        labels.Candidate(
+            str(r.id),
+            labels.run_kind(r.inputs, r.outputs),
+            r.start_time.isoformat(),
+            labels.reader_of(((getattr(r, "extra", None) or {}).get("metadata")) or {}),
+        )
         for r in runs
     ]
 
@@ -107,6 +115,8 @@ def queued_run_ids(client, queue_id: str) -> list[str]:
 
 
 def main() -> int:
+    import os
+
     from scripts.token_test import load_env
 
     load_env()  # LANGSMITH_API_KEY and ANTHROPIC_API_KEY from .env
@@ -114,6 +124,13 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="show the plan, change nothing")
     parser.add_argument("--project", default=labels.PRODUCTION_PROJECT)
     parser.add_argument("--total", type=int, default=labels.TARGET_TOTAL)
+    parser.add_argument(
+        "--reader",
+        action="append",
+        default=[],
+        help=f"a reader's sign-in email (repeatable; adds to {labels.READER_ENV} in .env)",
+    )
+    parser.add_argument("--all-readers", action="store_true", help="everyone's runs, not Mark's")
     args = parser.parse_args()
 
     from langsmith import Client
@@ -121,6 +138,17 @@ def main() -> int:
     client = Client()
     found = candidates(client, args.project)
     print(f"{len(found)} root runs scanned: {dict(Counter(c.kind for c in found))}")
+    seen = Counter(labels.masked(c.reader) for c in found)
+    print(f"readers: {dict(seen)}")
+    if not args.all_readers:
+        readers = labels.readers_from(os.environ.get(labels.READER_ENV), args.reader)
+        found = labels.by_readers(found, readers)
+        print(f"{len(found)} by {', '.join(sorted(labels.masked(r) for r in readers))}")
+        if not found:
+            print(
+                f"No runs by those readers: set {labels.READER_ENV}=<your Good Pages sign-in "
+                "email> in .env (or pass --reader). Nothing new will be added."
+            )
     chosen = labels.select_runs(found, total=args.total)
     print(f"chosen {len(chosen)}: {dict(Counter(c.kind for c in chosen))}")
     if args.dry_run:
