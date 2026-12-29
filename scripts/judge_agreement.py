@@ -100,17 +100,25 @@ async def agreement(
     queue = list(client.list_annotation_queues(name=labels.QUEUE_NAME))
     if not queue:
         raise SystemExit(f"No {labels.QUEUE_NAME} queue: run scripts/label_queue.py first.")
-    queued = list(client.list_runs_from_annotation_queue(queue[0].id))
-    human, human_reasons = human_labels(client, [str(r.id) for r in queued])
-    print(f"{len(queued)} runs in the queue, {len(human)} with labels.")
+    # Every run Mark labelled, not only those still queued (Dec 28: the label page used to
+    # mark runs done, which dropped them from the queue).
+    labelled = {str(f.run_id) for f in client.list_feedback(feedback_key=list(labels.LABEL_JUDGES))}
+    human, human_reasons = human_labels(client, sorted(labelled))
+    print(f"{len(human)} labelled runs.")
     pairs: list[labels.Pair] = []
+    failures: list[str] = []
     reasons: list[tuple[list[str], list[str]]] = []
     for run_id, values in human.items():
         run = client.read_run(run_id)
         kind, case = judge_input(client, run)
         results = await judge_run(kind, case, call)
+        for r in results.values():
+            if r.get("score") is None and str(r.get("comment", "")).startswith("judge failed"):
+                failures.append(f"{r['key']}: {r['comment']}")
         pairs += labels.judge_pairs(run_id, values, results)
         reasons.append((human_reasons.get(run_id, []), labels.judge_fail_reasons(results)))
+    if failures:
+        print(f"{len(failures)} judge calls failed; the first: {failures[0]}")
     return labels.agreement_by_key(pairs), labels.reason_counts(reasons)
 
 

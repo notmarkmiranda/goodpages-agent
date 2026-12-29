@@ -49,7 +49,6 @@ from goodpages_agent.evals.judges import (  # noqa: E402
     DATASET_JUDGES,
     JUDGE_MAX_TOKENS,
     JUDGE_MODEL,
-    JUDGE_TEMPERATURE,
     FakeJudge,
     JudgeCall,
     JudgeVerdict,
@@ -75,12 +74,12 @@ STRUCTURED_METHOD = "json_schema"
 
 
 def _chat(model: str, **kwargs):
-    """A chat model with extended thinking off: newer models think by default, which
-    clashes with structured output (forced tool calling) and temperature 0. Production
-    runs Haiku without thinking, so this also keeps the comparison like for like."""
+    """A chat model for the comparison. No ``thinking`` or ``temperature``: Sonnet 5.6
+    refuses both at non-default values (found Dec 28); structured output uses
+    ``STRUCTURED_METHOD``, which works with adaptive thinking."""
     from langchain.chat_models import init_chat_model
 
-    return init_chat_model(model, thinking={"type": "disabled"}, **kwargs)
+    return init_chat_model(model, **kwargs)
 
 
 def _with_seen(evaluator):
@@ -109,7 +108,9 @@ def code_evaluators(dataset: str) -> list:
 def real_judge(model: str = JUDGE_MODEL) -> JudgeCall:
     from middleware.discuss import structured_call
 
-    chat = _chat(model, temperature=JUDGE_TEMPERATURE, max_tokens=JUDGE_MAX_TOKENS)
+    # No temperature: Sonnet 5.6 refuses non-default values (found Dec 28, every judge
+    # call failed). Pass/fail questions with explicit criteria keep it steady enough.
+    chat = _chat(model, max_tokens=JUDGE_MAX_TOKENS)
     return structured_call(chat, JudgeVerdict, STRUCTURED_METHOD)
 
 

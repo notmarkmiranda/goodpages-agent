@@ -359,7 +359,12 @@ async def run_judge(judge: Judge, case: dict[str, Any], call: JudgeCall) -> dict
     try:
         verdict = await call(JUDGE_SYSTEM, PROMPTS[judge.key](case))
     except Exception as error:  # a judge failure must never sink the experiment
-        return {"key": judge.key, "score": None, "comment": f"judge failed: {type(error).__name__}"}
+        detail = " ".join(str(error).split())[:300]  # API errors carry no secrets
+        return {
+            "key": judge.key,
+            "score": None,
+            "comment": f"judge failed: {type(error).__name__}: {detail}",
+        }
     return judge_result(judge, verdict if isinstance(verdict, JudgeVerdict) else None)
 
 

@@ -279,7 +279,7 @@ def test_judge_agreement_with_the_fake_judge(monkeypatch, capsys) -> None:
     monkeypatch.setattr(sys, "argv", ["judge_agreement.py", "--fake"])
     assert judge_agreement.main() == 0
     out = capsys.readouterr().out
-    assert "3 runs in the queue, 3 with labels." in out
+    assert "3 labelled runs." in out
     # fake judge: everything passes here (no "spoiler", "generic" or "the description")
     assert "disagree label_spoiler_safe run r-discuss: you FAIL, judge PASS" in out
     assert "disagree label_pick_fit run r-picks: you FAIL, judge PASS" in out
