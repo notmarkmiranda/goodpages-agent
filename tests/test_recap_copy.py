@@ -133,3 +133,63 @@ def test_a_failed_reader_type_line_gives_no_reader_type() -> None:
 def test_card_ids_in_the_schema_match_the_contract() -> None:
     schema = json.dumps(RecapCopy.model_json_schema())
     assert all(c in schema for c in CARD_IDS)
+
+
+# --- Sweeping overclaims (Dec 29, found live) -----------------------------------------
+
+NO_MISS = {
+    **FACTS,
+    "didNotLand": None,
+    "books": [{**b, "rating": "up"} for b in FACTS["books"]],
+}
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["Every one a win.", "Each one a page-turning milestone.", "All of them hit the spot.",
+     "Every book you picked up paid off.", "Every single finish counted.",
+     "Good reads without exception.", "Nothing but great books this year."],
+)  # fmt: skip
+def test_universal_praise_fails_when_a_book_did_not_land(line) -> None:
+    assert FACTS.get("didNotLand")  # the contract example has The Midnight Library
+    problems = line_problems(FACTS, line)
+    assert any("not every book landed" in p for p in problems), problems
+    assert line_problems(NO_MISS, line) == []  # true in a year with no misses
+
+
+def test_a_down_rating_alone_counts_as_a_miss() -> None:
+    facts = {
+        **NO_MISS,
+        "books": [*NO_MISS["books"][:-1], {**NO_MISS["books"][-1], "rating": "down"}],
+    }
+    assert line_problems(facts, "Every one a win.")
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["You gave every one of them your full attention.", "You devoured Piranesi in October.",
+     "Piranesi was a book you couldn't put down.", "You couldn’t put it down.",
+     "You loved every page of Piranesi.", "October: obsessed with Piranesi."],
+)  # fmt: skip
+def test_invented_attention_or_feelings_always_fail(line) -> None:
+    problems = line_problems(NO_MISS, line)
+    assert any("the facts don't say how the reader felt" in p for p in problems), problems
+
+
+def test_the_live_lines_fail_and_plain_ones_pass() -> None:
+    assert line_problems(FACTS, "Every one a win.")
+    assert len(line_problems(FACTS, "You gave every one of them your full attention.")) == 2
+    assert line_problems(FACTS, "Each one a page-turning milestone.")
+    assert line_problems(FACTS, "Piranesi, a book you loved, took just 6 days.") == []
+    assert line_problems(FACTS, "Everyone needs a Piranesi year.") == []
+
+
+def test_the_prompt_rules_out_sweeping_claims() -> None:
+    assert "No sweeping claims" in SYSTEM_PROMPT and "full attention" in SYSTEM_PROMPT
+
+
+def test_naming_the_set_is_not_praise_unless_the_line_judges() -> None:
+    assert line_problems(FACTS, "Every book you finished in 2026, all in one place.") == []
+    assert line_problems(FACTS, "Every one you read, side by side.") == []
+    assert line_problems(FACTS, "Every book you finished was a winner.")
+    assert line_problems(FACTS, "Every one a keeper.")
