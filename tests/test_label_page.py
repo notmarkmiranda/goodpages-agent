@@ -332,7 +332,9 @@ class FakeLangSmith:
             return Response({})
         raise AssertionError(f"unexpected {method} {path}")
 
-    def list_runs(self, trace_id=None, run_type=None):
+    def list_runs(self, trace_id=None, run_type=None, id=None):
+        if id is not None:
+            return self.labelled_runs(id)
         assert run_type == "llm"
         return [
             SimpleNamespace(inputs={"messages": [[{"type": "human", "content": p}]]})
@@ -346,15 +348,19 @@ class FakeLangSmith:
             if (run_ids is None or str(f.run_id) in run_ids) and f.key in feedback_key
         ]
 
-    def read_run(self, run_id):
-        # A labelled run the queue dropped (the old page marked runs done).
-        return SimpleNamespace(
-            inputs=DROPPED_INPUTS,
-            outputs=DROPPED_OUTPUTS,
-            start_time=None,
-            trace_id=run_id,
-            app_path=None,
-        )
+    def labelled_runs(self, id):
+        # Labelled runs the queue dropped (the old page marked runs done).
+        return [
+            SimpleNamespace(
+                id=run_id,
+                inputs=DROPPED_INPUTS,
+                outputs=DROPPED_OUTPUTS,
+                start_time=None,
+                trace_id=run_id,
+                app_path=None,
+            )
+            for run_id in id or []
+        ]
 
     def create_feedback(self, run_id, key, *, score, value, feedback_id, source_info, trace_id):
         assert source_info == {"source": "label-page"} and trace_id == run_id

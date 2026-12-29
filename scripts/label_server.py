@@ -101,13 +101,16 @@ class Store:
         mark finished runs done in the queue, which dropped them from it), read from
         LangSmith so they stay on the page and can be relabelled."""
         ids = {str(f.run_id) for f in self.client.list_feedback(feedback_key=lp.ALL_KEYS)} - have
-        rows = []
-        for run_id in sorted(ids):
-            if run_id not in self.extra:
-                try:
-                    r = self.client.read_run(run_id)
-                except Exception:  # noqa: BLE001 - a deleted run just isn't shown
-                    continue
+        missing = sorted(ids - set(self.extra))
+        if missing:
+            # One batch read (Dec 28: one read_run per run left the page loading for ages).
+            try:
+                found = list(self.client.list_runs(id=missing))
+            except Exception as e:  # noqa: BLE001 - the queue's own runs still show
+                print(f"couldn't read labelled runs: {type(e).__name__}", file=sys.stderr)
+                found = []
+            for r in found:
+                run_id = str(r.id)
                 self.extra[run_id] = {
                     "id": run_id,
                     "inputs": r.inputs,
@@ -116,7 +119,7 @@ class Store:
                     "trace_id": str(r.trace_id) if r.trace_id else run_id,
                     "app_path": getattr(r, "app_path", None),
                 }
-            rows.append(self.extra[run_id])
+        rows = [self.extra[i] for i in sorted(ids) if i in self.extra]
         return rows
 
     def refresh(self) -> None:
