@@ -193,3 +193,9 @@ def test_naming_the_set_is_not_praise_unless_the_line_judges() -> None:
     assert line_problems(FACTS, "Every one you read, side by side.") == []
     assert line_problems(FACTS, "Every book you finished was a winner.")
     assert line_problems(FACTS, "Every one a keeper.")
+
+
+def test_the_reader_types_own_name_may_be_used() -> None:
+    devourer = {**NO_MISS, "readerType": {"id": "devourer", "name": "The Devourer"}}
+    assert line_problems(devourer, "As The Devourer, you devour books.") == []
+    assert line_problems(NO_MISS, "You devour books.")

@@ -24,6 +24,7 @@ page-turning milestone"):
   attention", "devoured", "couldn't put (it) down", "loved every", "obsessed")
   always fail: the facts hold ratings, pages and dates, never how the reader
   felt while reading. A small list on purpose; the prompt rule covers the rest.
+  The reader type's own name is the exception: "The Devourer" may devour.
 """
 
 import json
@@ -266,7 +267,10 @@ def overclaim_problems(facts: YearFacts, line: str) -> list[str]:
             f'it says "{universal.group(0)}", but not every book landed this year; '
             "don't make sweeping claims"
         )
-    feeling = _FEELINGS.search(text)
+    reader_type = str((facts.get("readerType") or {}).get("name") or "").lower()
+    feeling = next(
+        (m for m in _FEELINGS.finditer(text) if m.group(0).lower()[:6] not in reader_type), None
+    )
     if feeling:
         problems.append(
             f'it claims "{feeling.group(0)}": the facts don\'t say how the reader felt or '
