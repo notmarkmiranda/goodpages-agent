@@ -87,6 +87,8 @@ def test_discuss_view_reuses_the_judge_input() -> None:
         "title": "Tidewater",
         "author": "Rhea Lund",
         "firstPublishYear": 2025,
+        "description": "A keeper of a tidal lighthouse.",
+        "subjects": ["lighthouses", "unreliable narrators"],
         "limit": 40,
         "mode": "follow-up",
         "message": "Is the narrator lying?",
@@ -338,7 +340,21 @@ class FakeLangSmith:
         ]
 
     def list_feedback(self, run_ids=None, feedback_key=None):
-        return [f for f in self.feedback if str(f.run_id) in run_ids and f.key in feedback_key]
+        return [
+            f
+            for f in self.feedback
+            if (run_ids is None or str(f.run_id) in run_ids) and f.key in feedback_key
+        ]
+
+    def read_run(self, run_id):
+        # A labelled run the queue dropped (the old page marked runs done).
+        return SimpleNamespace(
+            inputs=DROPPED_INPUTS,
+            outputs=DROPPED_OUTPUTS,
+            start_time=None,
+            trace_id=run_id,
+            app_path=None,
+        )
 
     def create_feedback(self, run_id, key, *, score, value, feedback_id, source_info, trace_id):
         assert source_info == {"source": "label-page"} and trace_id == run_id
@@ -430,7 +446,7 @@ def test_server_saves_labels_updates_and_completes(server) -> None:
         "label_note": "nice",
     }
     status, saved = call(base + "/api/label", {"run_id": DISCUSS_ID, "labels": labels})
-    assert status == 200 and saved["labelled"] and saved["completed"]
+    assert status == 200 and saved["labelled"] and not saved["completed"]
     assert saved["labels"] == labels
     assert saved["progress"] == {"labelled": 2, "total": 3}
     assert sorted(c["key"] for c in client.created) == sorted(labels)
@@ -438,7 +454,7 @@ def test_server_saves_labels_updates_and_completes(server) -> None:
     assert quality["score"] == 0.0 and quality["value"] == "fail"
     reasons = next(c for c in client.created if c["key"] == "label_fail_reasons")
     assert reasons["score"] is None and reasons["value"] == "generic,too_long"
-    assert client.completed == ["q-2"]
+    assert client.completed == []  # runs stay in the queue, so they stay on the page
     # flip to pass: updates that feedback and clears the reasons, creates nothing new
     status, again = call(
         base + "/api/label",
@@ -526,3 +542,19 @@ def test_every_history_book_shows_and_named_books_are_flagged() -> None:
     assert len(books) == 10
     mark_mentioned(books, ["You gave Project Hail Mary a 😀; Artemis brings the same tone."])
     assert [b["title"] for b in books if b["mentioned"]] == ["Project Hail Mary: A Novel"]
+
+
+DROPPED_INPUTS: dict = {}
+DROPPED_OUTPUTS: dict = {}
+
+
+def test_labelled_runs_the_queue_dropped_stay_on_the_page() -> None:
+    """Dec 28: finished runs were marked done, the queue dropped them and the page lost them."""
+    from scripts import label_server
+
+    client = FakeLangSmith()
+    client.feedback.append(fb("dropped-run", "label_pick_fit", 0.0, "fail"))
+    store = label_server.Store(client, "queue-1")
+    store.refresh()
+    assert "dropped-run" in store.order
+    assert store.labels["dropped-run"]["label_pick_fit"].value == "fail"

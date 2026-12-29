@@ -85,6 +85,10 @@ function renderAsked(view) {
       ["Spoiler limit", text(a.limit) + "%"],
       ["Mode", a.mode],
     ]));
+    box.append(el("h3", {}, "What the AI was given about the book"));
+    box.append(el("p", { class: "muted" }, "Judge against this, not the Open Library page: editions can carry a different blurb."));
+    box.append(el("div", { class: "quote" }, a.description ? text(a.description) : "(no description)"));
+    if ((a.subjects || []).length) box.append(el("p", {}, "Subjects: ", ...a.subjects.map((x) => tag(x))));
     if ((a.history || []).length) {
       box.append(el("h3", {}, "Saved discussion (latest)"));
       for (const m of a.history) box.append(el("div", { class: "quote" }, text(m.role) + ": " + text(m.text)));

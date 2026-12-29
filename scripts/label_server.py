@@ -18,7 +18,8 @@ label_spoiler_safe, label_recap_tone: score 1/0, value "pass"/"fail"), the fail
 reasons on any fail (label_fail_reasons: comma-separated chips, no score) and
 label_note. An existing label for a key is updated, otherwise it's created with
 a deterministic id (uuid5 of run id and key), so nothing is duplicated. A run
-whose questions all have pass or fail is marked completed in the queue. Needs
+whose questions all have pass or fail stays on the page (runs are never marked done in
+the queue; labelled runs the queue dropped are listed too). Needs
 LANGSMITH_API_KEY (.env).
 """
 
@@ -61,6 +62,7 @@ class Store:
         self.rows: dict[str, dict[str, Any]] = {}  # run id -> raw queue row
         self.order: list[str] = []
         self.labels: dict[str, dict[str, lp.Label]] = {}
+        self.extra: dict[str, dict[str, Any]] = {}  # labelled runs no longer in the queue
 
     # --- reading ---
 
@@ -94,8 +96,32 @@ class Store:
             for f in found
         )
 
+    def _labelled_rows(self, have: set[str]) -> list[dict[str, Any]]:
+        """Runs Mark has labelled that the queue no longer lists (Dec 28: the page used to
+        mark finished runs done in the queue, which dropped them from it), read from
+        LangSmith so they stay on the page and can be relabelled."""
+        ids = {str(f.run_id) for f in self.client.list_feedback(feedback_key=lp.ALL_KEYS)} - have
+        rows = []
+        for run_id in sorted(ids):
+            if run_id not in self.extra:
+                try:
+                    r = self.client.read_run(run_id)
+                except Exception:  # noqa: BLE001 - a deleted run just isn't shown
+                    continue
+                self.extra[run_id] = {
+                    "id": run_id,
+                    "inputs": r.inputs,
+                    "outputs": r.outputs,
+                    "start_time": r.start_time.isoformat() if r.start_time else "",
+                    "trace_id": str(r.trace_id) if r.trace_id else run_id,
+                    "app_path": getattr(r, "app_path", None),
+                }
+            rows.append(self.extra[run_id])
+        return rows
+
     def refresh(self) -> None:
         rows = self._queue_rows()
+        rows += self._labelled_rows({str(r["id"]) for r in rows})
         rows.sort(key=lambda r: str(r.get("start_time") or ""))
         found = self._feedback([str(r["id"]) for r in rows])
         with self.lock:
@@ -177,9 +203,8 @@ class Store:
         for w in writes:
             now[w.key] = lp.Label(w.feedback_id, w.shown, "~")
         done = lp.is_labelled(kind, now)
+        # Runs stay in the queue (never marked done) so they stay on the page.
         completed = False
-        if done and row.get("queue_run_id"):
-            completed = self.complete(str(row["queue_run_id"]))
         with self.lock:
             self.labels[run_id] = now
             items = [self.summary(r) for r in self.order]
@@ -190,19 +215,6 @@ class Store:
             "completed": completed,
             "progress": lp.progress(items),
         }
-
-    def complete(self, queue_run_id: str) -> bool:
-        """Mark the run done in the queue; labels still count if the API refuses."""
-        try:
-            self.client.request_with_retries(
-                "POST",
-                f"/annotation-queues/status/{queue_run_id}",
-                json={"status": "completed"},
-            )
-            return True
-        except Exception as e:  # noqa: BLE001 - optional nicety
-            print(f"couldn't mark the queue item done: {type(e).__name__}", file=sys.stderr)
-            return False
 
 
 def make_handler(store: Store):

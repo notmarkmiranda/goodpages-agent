@@ -164,6 +164,10 @@ def discuss_view(
             "title": _str(book.get("title")) or "(unknown)",
             "author": _str(book.get("author")),
             "firstPublishYear": book.get("firstPublishYear"),
+            # What the AI was given about the book (Dec 28: label against this, not the
+            # Open Library page, which may show another edition's blurb).
+            "description": _str(book.get("description")),
+            "subjects": [x for x in book.get("subjects") or [] if isinstance(x, str)],
             "limit": case.get("limit", 0),
             "mode": case.get("mode") or "opening",
             "message": _str(case.get("message")),

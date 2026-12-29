@@ -82,7 +82,16 @@ DISCUSS_OUTPUTS = {
 DISCUSS_PROMPTS = [
     "How well do you know this exact book?\n\n" + data("the book", {"title": "Tidewater"}),
     "Task: answer.\n\n"
-    + data("the book", {"title": "Tidewater", "author": "Rhea Lund", "firstPublishYear": 2025})
+    + data(
+        "the book",
+        {
+            "title": "Tidewater",
+            "author": "Rhea Lund",
+            "firstPublishYear": 2025,
+            "description": "A keeper of a tidal lighthouse.",
+            "subjects": ["lighthouses", "unreliable narrators"],
+        },
+    )
     + "\n\n"
     + data("this book's discussion so far", [{"role": "agent", "text": "Welcome in."}]),
 ]
