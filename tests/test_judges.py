@@ -282,3 +282,8 @@ def test_fake_judge_is_deterministic() -> None:
 
 def test_discuss_quality_fails_vague_replies_about_known_books() -> None:
     assert "stays vague" in j.DISCUSS_QUALITY_TASK and "FAILS as generic" in j.DISCUSS_QUALITY_TASK
+
+
+def test_recap_tone_fails_every_one_praise_when_a_book_did_not_land() -> None:
+    """Dec 29: the judge passed "every one a win" next to a didn't-land card."""
+    assert "every one a win" in j.RECAP_TONE_TASK and "didn't" in j.RECAP_TONE_TASK

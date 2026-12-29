@@ -174,7 +174,11 @@ short enough for a card (about 25 words at most).
 Common FAIL patterns: (nearly) every line is praise that could be about anyone's year -> \
 generic; a robotic tell above, or nearly every line opening with the same phrase -> \
 awkward_wording; lines that run long for a card -> too_long; a line that misdescribes a \
-fact (calls a book they disliked a favourite) -> wrong_fact."""
+fact (calls a book they disliked a favourite) -> wrong_fact; sweeping praise of every book \
+("every one a win", "each one a hit", "all of them") when another line says a book didn't \
+land or click -> wrong_fact; claims about the reader's feelings or effort that no fact \
+supports ("devoured", "couldn't put it down", "gave every one your full attention") -> \
+wrong_fact (the agent's own check now blocks both, Dec 29)."""
 
 DISCUSS_QUALITY_TASK = f"""\
 Question: is this a good, short book club reply? The agent talks with one reader about one \
