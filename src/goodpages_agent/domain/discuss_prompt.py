@@ -209,7 +209,13 @@ def little_known(ctx: DiscussContext) -> bool:
 
 def _mode_line(ctx: DiscussContext) -> str:
     if not ctx.grounded:
-        return "Mode: you know this book well. Stay inside the spoiler limit."
+        # Mark (Dec 29): a Project Hail Mary chat never named Rocky, Grace or Astrophage.
+        return (
+            "Mode: you know this book well. Be specific: name its characters, places, ideas "
+            "and moments (only up to the spoiler limit), the way a friend who has read it "
+            'would. Vague talk like "the relationship at the heart of the book" or "the '
+            "story's hopeful answer\" when you could say who or what is a failure."
+        )
     lines = [
         "Mode: GROUNDED. You don't know this book in detail. If you haven't said so yet in "
         "this discussion, say it once, briefly and naturally, and follow the reader's lead "

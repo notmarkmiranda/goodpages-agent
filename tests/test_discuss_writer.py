@@ -322,3 +322,11 @@ def test_the_system_prompt_forbids_putting_words_in_the_readers_mouth() -> None:
 
     assert "Never tell the reader what they said, felt" in SYSTEM_PROMPT
     assert "you might find" in SYSTEM_PROMPT
+
+
+def test_a_known_book_is_asked_for_specifics() -> None:
+    """Found live (Dec 29): a Project Hail Mary chat never named Rocky, Grace or Astrophage."""
+    writer = write(answer(INTRO, OPENING_QUESTIONS))
+    run(book(), writer)
+    prompt = writer.prompts[0][1]
+    assert "Be specific: name its characters, places, ideas and moments" in prompt

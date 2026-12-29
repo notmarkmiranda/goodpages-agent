@@ -193,6 +193,10 @@ Length is a hard rule: anything clearly longer FAILS as too_long, however good i
 
 {ROBOTIC_TELLS}
 
+When the agent knows the book (not grounded), it should name specifics within the limit \
+(characters, places, ideas, moments): a reply that stays vague ("the relationship at the \
+heart of the book") when the whole book is open FAILS as generic.
+
 A grounded reply (the agent doesn't know the book in detail) may only use the description, \
 subjects and the reader's words: saying so briefly is fine; FAIL it as generic only when the \
 material allowed something more specific.

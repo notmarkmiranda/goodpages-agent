@@ -278,3 +278,7 @@ def test_fake_judge_is_deterministic() -> None:
     assert run(j.RECAP_TONE, RECAP)["score"] == 1.0
     assert run(j.PICK_FIT, PICKS | {"picks": [{"title": "A generic pick"}]})["score"] == 0.0
     assert len(fake.prompts) == 7
+
+
+def test_discuss_quality_fails_vague_replies_about_known_books() -> None:
+    assert "stays vague" in j.DISCUSS_QUALITY_TASK and "FAILS as generic" in j.DISCUSS_QUALITY_TASK
