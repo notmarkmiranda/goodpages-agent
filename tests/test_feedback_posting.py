@@ -107,7 +107,7 @@ def state_with_outcomes(example):
 
 def test_the_picks_hook_posts_the_reported_outcomes(state_with_outcomes, feedback_poster) -> None:
     out = asyncio.run(PicksMiddleware().abefore_agent(state_with_outcomes, None))
-    assert out == {"checked_picks": []}
+    assert out == {"checked_picks": [], "up_next_fill": []}
     assert sorted(i.key for i in feedback_poster.items) == [
         "reader_outcome",
         "reader_set_reaction",

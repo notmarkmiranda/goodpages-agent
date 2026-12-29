@@ -4,7 +4,9 @@ check_picks fetches the reader's data, runs every rule in
 goodpages_agent.domain.pick_check, and answers PASS or a list of problems to
 fix. It also saves the checked picks in the graph state ("checked_picks"):
 the final PicksResponse is built from them by code (middleware/picks.py), so
-the model can't change a pick after it was checked.
+the model can't change a pick after it was checked. With them it saves the Up
+next books that pass every rule ("up_next_fill"), which the response fills
+empty slots from when fewer than three picks passed.
 """
 
 from datetime import UTC, datetime
@@ -25,6 +27,7 @@ from tools.progress import emit, emit_history_once, now
 from tools.run_request import latest_request
 
 CHECKED_PICKS = "checked_picks"
+UP_NEXT_FILL = "up_next_fill"  # Up next books passing every rule, to fill empty slots
 
 
 async def run_check(drafts: list[DraftPick], runtime) -> CheckResult | str:
@@ -55,6 +58,7 @@ async def check_picks(
     return Command(
         update={
             CHECKED_PICKS: [c.to_state() for c in outcome.picks],
+            UP_NEXT_FILL: [p.model_dump(by_alias=True) for p in outcome.up_next_fill],
             "messages": [ToolMessage(outcome.report(), tool_call_id=runtime.tool_call_id)],
         }
     )

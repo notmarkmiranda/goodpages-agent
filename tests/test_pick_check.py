@@ -10,7 +10,9 @@ from goodpages_agent.domain.pick_check import (
     DraftPick,
     ReaderData,
     check_pick_set,
+    up_next_fill,
 )
+from goodpages_agent.domain.pick_rules import UP_NEXT_FILL_REASON
 from goodpages_agent.domain.types import (
     BookDetails,
     CurrentBooks,
@@ -273,3 +275,93 @@ def test_found_marks_picks_built_from_real_books(data) -> None:
     assert [c.found for c in result.picks] == [True, False, False]
     ok = check_pick_set([NIGHT_CIRCUS, OCEAN, FROM_UP_NEXT], data, BOOKS)
     assert all(c.found for c in ok.picks)
+
+
+# --- Filling empty slots from Up next (Dec 29, "always three picks") ----------------
+
+
+def shelf_book(n, title, author, pages=300, rank=None, tags=()):
+    return {
+        "id": f"up-{n}",
+        "title": title,
+        "author": author,
+        "pages": pages,
+        "tags": list(tags),
+        "rating": None,
+        "isbn": None,
+        "openLibraryId": None,
+        "referredBy": None,
+        "reread": False,
+        "rank": rank,
+        "hold": None,
+    }
+
+
+def past(title, author, outcome, at="2026-12-20T18:00:00Z", later=None):
+    return {
+        "setId": "s",
+        "position": 1,
+        "title": title,
+        "author": author,
+        "openLibraryId": None,
+        "shownAt": at,
+        "outcome": outcome,
+        "outcomeAt": at,
+        "laterStatus": later,
+    }
+
+
+def with_shelf(data, books, picks=()):
+    shelf = {**data.up_next.model_dump(by_alias=True), "books": books}
+    up_next = UpNext.model_validate(shelf)
+    history = PickHistory.model_validate(
+        {"picks": list(picks), "settings": {"swapDays": 14, "cooldownDays": 56}}
+    )
+    return ReaderData(data.history, data.current, up_next, history, data.timeline, data.now)
+
+
+def test_up_next_fill_keeps_rank_order_and_every_rule(data) -> None:
+    books = [
+        shelf_book(1, "Third", "C", rank=3),
+        shelf_book(2, "First", "A", rank=1),
+        shelf_book(3, "Dismissed lately", "D", rank=2),
+        shelf_book(4, "Skipped", "E", rank=4),
+        shelf_book(5, "Piranesi", "Susanna Clarke", rank=5),  # already finished
+        shelf_book(6, "Added from a pick", "F", rank=6),
+        shelf_book(7, "Unranked", "G"),
+    ]
+    picks = [
+        past("Dismissed lately", "D", "dismissed"),
+        past("Skipped", "E", "skipped"),
+        past("Added from a pick", "F", "added"),
+    ]
+    fill = up_next_fill(with_shelf(data, books, picks))
+    assert [p.title for p in fill] == ["First", "Third", "Added from a pick", "Unranked"]
+    assert all(p.from_up_next and p.reason == UP_NEXT_FILL_REASON for p in fill)
+    assert [p.book_id for p in fill][:2] == ["up-2", "up-1"]
+    assert fill[0].pace_note  # the reader's pace note, as for any pick
+
+
+def test_up_next_fill_allows_a_dismissal_after_the_cool_down(data) -> None:
+    books = [shelf_book(1, "Old dismissal", "D", rank=1)]
+    picks = [past("Old dismissal", "D", "dismissed", at="2026-01-01T00:00:00Z")]
+    assert [p.title for p in up_next_fill(with_shelf(data, books, picks))] == ["Old dismissal"]
+
+
+def test_up_next_fill_skips_books_breaking_the_ask_but_keeps_unknowns(data) -> None:
+    books = [
+        shelf_book(1, "Too long", "A", pages=600, rank=1),
+        shelf_book(2, "Short", "B", pages=200, rank=2),
+        shelf_book(3, "No page count", "C", pages=None, rank=3),
+    ]
+    ask = parse_ask("something under 300 pages", 2026)
+    assert [p.title for p in up_next_fill(with_shelf(data, books), ask)] == [
+        "Short",
+        "No page count",
+    ]
+
+
+def test_check_pick_set_reports_the_fill_candidates(data) -> None:
+    result = check_pick_set([NIGHT_CIRCUS], data, BOOKS)
+    assert [p.title for p in result.up_next_fill] == ["A Memory Called Empire"]
+    assert "propose 3" in " ".join(result.set_problems)  # the critic still asks for three

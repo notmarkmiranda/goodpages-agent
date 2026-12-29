@@ -21,7 +21,7 @@ from goodpages_agent.domain.loans import loan_days_to_mention
 from goodpages_agent.domain.never_suggest import NeverSuggest
 from goodpages_agent.domain.numbers import numbers_in_data, numbers_in_text
 from goodpages_agent.domain.pace import pace_note
-from goodpages_agent.domain.pick_rules import MAX_PICKS, pick_set_violations
+from goodpages_agent.domain.pick_rules import MAX_PICKS, UP_NEXT_FILL_REASON, pick_set_violations
 from goodpages_agent.domain.reason_checks import history_facts, reason_problems
 from goodpages_agent.domain.types import (
     BookDetails,
@@ -111,6 +111,9 @@ class CheckResult:
     picks: list[CheckedPick]
     set_problems: list[str]
     ask_checked: str = ""  # the Ask constraints code checked, in a line ("" when none)
+    # Up next books that pass every rule, in rank order, with the code-written reason:
+    # what the final response fills empty slots from (``picks_response.final_picks``).
+    up_next_fill: list[Pick] = field(default_factory=list)
 
     @property
     def passed(self) -> bool:
@@ -279,6 +282,48 @@ def _loan_problems(pick: Pick, data: ReaderData) -> list[str]:
     return []
 
 
+# --- Filling empty slots from Up next -------------------------------------------
+
+# Past-pick blocks that don't stop an Up next book: the reader put it there
+# (adding a pick to Up next is how most books get on the shelf).
+_FILL_ALLOWED = ("added from an earlier pick", "started from an earlier pick")
+MAX_FILL_CANDIDATES = MAX_PICKS * 2  # enough to reach three after dropping repeats
+
+
+def up_next_fill(
+    data: ReaderData,
+    ask: AskConstraints | None = None,
+    like_authors: Mapping[str, str | None] | None = None,
+) -> list[Pick]:
+    """Up next books, in rank order, that may fill an empty slot (Dec 29, "always
+    three picks"): not finished, abandoned or being read (in the history or current
+    books), not skipped, not dismissed or swapped within the cool-down, and every
+    parsed Ask constraint met or unknown. Each gets ``UP_NEXT_FILL_REASON`` and the
+    pace note. Repeats of the set's own picks are dropped when the response is built.
+    """
+    rules = NeverSuggest([*data.history.books, *data.current.books], data.pick_history, data.now)
+    shelf = sorted(
+        enumerate(data.up_next.books),
+        key=lambda item: (item[1].rank if item[1].rank is not None else 10_000, item[0]),
+    )
+    out: list[Pick] = []
+    for _, book in shelf:
+        blocked = rules.reason(book)
+        if blocked and blocked not in _FILL_ALLOWED:
+            continue
+        if ask and not ask.empty:
+            facts = BookFacts(book.title, book.author, book.pages, None, (), tuple(book.tags))
+            verdicts = check_book(facts, ask, None, like_authors or {})
+            if any(v.status == "unmet" for v in verdicts):
+                continue
+        draft = DraftPick(title=book.title, up_next_book_id=book.id, reason=UP_NEXT_FILL_REASON)
+        pick = _from_up_next(book, draft)
+        out.append(pick.model_copy(update={"pace_note": pace_note(data.timeline.pace, book.pages)}))
+        if len(out) >= MAX_FILL_CANDIDATES:
+            break
+    return out
+
+
 # --- The whole set -----------------------------------------------------------
 
 
@@ -322,4 +367,5 @@ def check_pick_set(
     set_problems = pick_set_violations([c.pick for c in checked])
     if len(checked) < MAX_PICKS:
         set_problems.append(f"{len(checked)} picks; propose {MAX_PICKS}")
-    return CheckResult(checked, set_problems, ask.describe() if ask else "")
+    fill = up_next_fill(data, ask, like_authors)
+    return CheckResult(checked, set_problems, ask.describe() if ask else "", fill)

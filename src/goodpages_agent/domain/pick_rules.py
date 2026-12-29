@@ -1,10 +1,25 @@
 """The shape of a pick set: at most three picks, at most one from Up next and
-it goes last, positions 1..n, and no book twice."""
+it goes last, positions 1..n, and no book twice.
+
+The one exception (Dec 29, "always three picks"): when fewer than three picks
+passed the last check, code fills the remaining slots from the reader's Up next
+shelf in rank order (``picks_response.final_picks``). Those fill picks carry
+the code-written ``UP_NEXT_FILL_REASON``; with ``allow_fill=True`` they may take
+the Up next count past one, still last and still at most three picks in all.
+The critic's own check never allows them (a model can't use the reason to
+smuggle in a second Up next pick).
+"""
 
 from goodpages_agent.domain.book_key import book_key
 from goodpages_agent.domain.types import Pick
 
 MAX_PICKS = 3
+UP_NEXT_FILL_REASON = "It's next on your Up next shelf."
+
+
+def is_fill(pick: Pick) -> bool:
+    """A pick code added from Up next to reach three (never one the model proposed)."""
+    return pick.from_up_next and pick.reason == UP_NEXT_FILL_REASON
 
 
 def _same_book_keys(pick: Pick) -> list[str]:
@@ -22,16 +37,20 @@ def _same_book_keys(pick: Pick) -> list[str]:
     return keys
 
 
-def pick_set_violations(picks: list[Pick]) -> list[str]:
-    """Every rule the set breaks, in plain words. Empty means the set is fine."""
+def pick_set_violations(picks: list[Pick], *, allow_fill: bool = False) -> list[str]:
+    """Every rule the set breaks, in plain words. Empty means the set is fine.
+
+    ``allow_fill``: fill picks (``is_fill``) don't count toward the one-Up-next
+    limit (the final response and its evaluators; never the critic)."""
     problems = []
     if len(picks) > MAX_PICKS:
         problems.append(f"{len(picks)} picks; at most {MAX_PICKS} allowed")
 
     up_next = [i for i, p in enumerate(picks) if p.from_up_next]
-    if len(up_next) > 1:
-        problems.append(f"{len(up_next)} picks from Up next; at most one allowed")
-    if up_next and up_next[-1] != len(picks) - 1:
+    counted = [i for i in up_next if not (allow_fill and is_fill(picks[i]))]
+    if len(counted) > 1:
+        problems.append(f"{len(counted)} picks from Up next; at most one allowed")
+    if up_next and up_next != list(range(len(picks) - len(up_next), len(picks))):
         problems.append("the Up next pick must be last")
     for p in picks:
         if p.from_up_next and not p.book_id:

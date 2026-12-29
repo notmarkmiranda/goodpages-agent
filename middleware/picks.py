@@ -3,8 +3,11 @@
 Before the run: clear the picks checked in an earlier run on the thread.
 After the run: build the response from the last check_picks result (only the
 picks that passed), with a new set id, this run's LangSmith trace id and,
-for Ask, the model's line back. It replaces the model's PicksAnswer as the
-run's ``structured_response``, which is what the app reads.
+for Ask, the model's line back. Fewer than three passing picks are filled from
+the reader's Up next shelf (``picks_response.final_picks``, from the books the
+last check saved as "up_next_fill"); a fill adds a closing AI message saying so.
+It replaces the model's PicksAnswer as the run's ``structured_response``, which
+is what the app reads.
 
 Online feedback (middleware/feedback.py, in the background): before the run,
 the app's outcome reports on earlier picks go to LangSmith as feedback on the
@@ -18,6 +21,7 @@ from typing import Annotated, Any, NotRequired
 from uuid import uuid4
 
 from langchain.agents.middleware import AgentMiddleware, AgentState
+from langchain_core.messages import AIMessage
 from langgraph.config import get_config
 from langsmith.run_helpers import get_current_run_tree
 
@@ -28,10 +32,11 @@ from goodpages_agent.domain.feedback import (
     pick_rules_feedback,
 )
 from goodpages_agent.domain.pick_check import CheckedPick
-from goodpages_agent.domain.picks_response import assemble_response
+from goodpages_agent.domain.picks_response import assemble_response, fill_note
 from goodpages_agent.domain.progress import done_step
+from goodpages_agent.domain.types import Pick
 from middleware.feedback import post_feedback
-from tools.check_picks import CHECKED_PICKS
+from tools.check_picks import CHECKED_PICKS, UP_NEXT_FILL
 from tools.progress import emit, now
 from tools.run_request import latest_request
 
@@ -42,6 +47,7 @@ def _latest(_old: list[dict[str, Any]], new: list[dict[str, Any]]) -> list[dict[
 
 class PicksState(AgentState):
     checked_picks: NotRequired[Annotated[list[dict[str, Any]], _latest]]
+    up_next_fill: NotRequired[Annotated[list[dict[str, Any]], _latest]]
 
 
 def current_trace_id() -> str:
@@ -78,12 +84,14 @@ def build_response(state: Mapping[str, Any], trace_id: str) -> dict[str, Any] | 
     if request is None:
         return None
     checked = [CheckedPick.from_state(c) for c in state.get(CHECKED_PICKS) or []]
+    fill = [Pick.model_validate(p) for p in state.get(UP_NEXT_FILL) or []]
     response = assemble_response(
         checked,
         request,
         trace_id=trace_id,
         set_id=str(uuid4()),
         answer_message=answer_message(state.get("structured_response")),
+        fill=fill,
     )
     return response.model_dump(by_alias=True)
 
@@ -95,7 +103,7 @@ class PicksMiddleware(AgentMiddleware[PicksState]):
         request = latest_request(state.get("messages", []))
         if request is not None and request.outcomes:
             post_feedback(outcome_feedback(request.outcomes))
-        return {CHECKED_PICKS: []}
+        return {CHECKED_PICKS: [], UP_NEXT_FILL: []}
 
     async def aafter_agent(self, state: PicksState, runtime: Any) -> dict[str, Any] | None:
         trace_id = current_trace_id()
@@ -116,4 +124,8 @@ class PicksMiddleware(AgentMiddleware[PicksState]):
                 ask_constraints_feedback(trace_id, ask, checked),
             ]
         )
-        return {"structured_response": response}
+        update: dict[str, Any] = {"structured_response": response}
+        note = fill_note([Pick.model_validate(p) for p in response["picks"]])
+        if note:
+            update["messages"] = [AIMessage(note)]
+        return update

@@ -92,6 +92,19 @@ def test_a_run_returns_the_checked_picks_as_a_picks_response(server) -> None:
     assert find_tokens(json.dumps(out, default=str)) == []
 
 
+def test_a_short_set_is_filled_from_up_next_and_the_closing_message_says_so(server) -> None:
+    agent = build_agent(
+        call("check_picks", {"picks": DRAFTS[:1]}, "c1"),  # only The Night Circus
+        call("PicksAnswer", {"message": None}, "c2"),
+    )
+    out = invoke(agent, json.dumps({"kind": "picks", "trigger": "weekly", "outcomes": []}))
+    picks = out["structured_response"]["picks"]
+    assert [(p["title"], p["fromUpNext"], p["reason"]) for p in picks][1:] == [
+        ("A Memory Called Empire", True, "It's next on your Up next shelf.")
+    ]
+    assert "filled 1 slot from the reader's Up next shelf" in out["messages"][-1].content
+
+
 def test_a_run_that_never_checks_returns_no_picks(server) -> None:
     agent = build_agent(call("PicksAnswer", {"message": None}, "c1"))
     out = invoke(agent, json.dumps({"kind": "picks", "trigger": "weekly", "outcomes": []}))

@@ -187,7 +187,7 @@ def pick_rules_feedback(
     if not checked:
         problems.append("check_picks never ran")
     picks = [Pick.model_validate(p) for p in response.get("picks") or []]
-    problems += pick_set_violations(picks)
+    problems += pick_set_violations(picks, allow_fill=True)
     if not picks:
         problems.append("no picks returned")
     comment = " | ".join(problems) or f"{len(picks)} picks, all checks passed"

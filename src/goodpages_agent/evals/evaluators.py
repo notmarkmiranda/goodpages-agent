@@ -112,8 +112,9 @@ def never_suggest_respected(
 def up_next_rule(
     outputs: dict[str, Any], reference_outputs: Any = None, inputs: Any = None
 ) -> Result:
-    """The set's shape: at most 3, at most one Up next and it's last, positions 1..n, no repeats."""
-    problems = pick_set_violations(_picks(outputs))
+    """The set's shape: at most 3, at most one Up next (code's fill picks excepted) and Up next
+    last, positions 1..n, no repeats."""
+    problems = pick_set_violations(_picks(outputs), allow_fill=True)
     return _result("up_next_rule", not problems, problems, "set shape ok")
 
 
