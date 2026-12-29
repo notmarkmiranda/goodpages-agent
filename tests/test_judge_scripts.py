@@ -302,8 +302,7 @@ def test_online_judge_rule_body() -> None:
     assert "Fail reasons" not in structured["prompt"][0][1]  # one boolean, no chips
     assert structured["model"]["kwargs"] == {
         "model": "claude-sonnet-5-6",
-        "temperature": 0,
-        "max_tokens": 400,
+        "max_tokens": 4000,
     }
     with pytest.raises(ValueError):
         online_judges.chat_model("openai:gpt-x")

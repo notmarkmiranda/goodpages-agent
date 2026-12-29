@@ -71,6 +71,7 @@ EXAMPLES = ROOT / "contracts" / "examples"
 # model in the comparison (and the judge) uses Anthropic's JSON-schema output instead.
 # Production keeps Haiku's tool-calling default; a model change there would switch too.
 STRUCTURED_METHOD = "json_schema"
+MIN_MAX_TOKENS = 4000
 
 
 def _chat(model: str, **kwargs):
@@ -79,6 +80,8 @@ def _chat(model: str, **kwargs):
     ``STRUCTURED_METHOD``, which works with adaptive thinking."""
     from langchain.chat_models import init_chat_model
 
+    # Adaptive thinking spends output tokens first: leave room so answers aren't cut off.
+    kwargs["max_tokens"] = max(kwargs.get("max_tokens") or 0, MIN_MAX_TOKENS)
     return init_chat_model(model, **kwargs)
 
 

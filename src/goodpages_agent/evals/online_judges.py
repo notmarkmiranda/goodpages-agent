@@ -89,7 +89,7 @@ def chat_model(model: str = JUDGE_MODEL) -> dict[str, Any]:
         "lc": 1,
         "type": "constructor",
         "id": ["langchain", "chat_models", "anthropic", "ChatAnthropic"],
-        "kwargs": {"model": name, "temperature": 0, "max_tokens": JUDGE_MAX_TOKENS},
+        "kwargs": {"model": name, "max_tokens": JUDGE_MAX_TOKENS},  # Sonnet 5.6: no temperature
     }
 
 

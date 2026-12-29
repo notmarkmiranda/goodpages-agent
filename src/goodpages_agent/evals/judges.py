@@ -43,7 +43,8 @@ from goodpages_agent.tools.views import history_view
 
 JUDGE_MODEL = "anthropic:claude-sonnet-5-6"
 JUDGE_TEMPERATURE = 0
-JUDGE_MAX_TOKENS = 400
+# Room for adaptive thinking plus the verdict (Dec 28: 400 cut the JSON off mid-answer).
+JUDGE_MAX_TOKENS = 4000
 REASON_MAX_CHARS = 300  # what's kept of a judge's reason in a comment
 
 # The fail-reason chips, in display order (the labelling page's 1-7 keys follow it).
@@ -357,7 +358,12 @@ def not_applicable(judge: Judge, why: str) -> dict[str, Any]:
 async def run_judge(judge: Judge, case: dict[str, Any], call: JudgeCall) -> dict[str, Any]:
     """One judge on one input. A failed call gives no score, never an exception."""
     try:
-        verdict = await call(JUDGE_SYSTEM, PROMPTS[judge.key](case))
+        try:
+            verdict = await call(JUDGE_SYSTEM, PROMPTS[judge.key](case))
+        except Exception as first:  # one retry: a malformed answer is usually a one-off
+            if "OutputParser" not in type(first).__name__:
+                raise
+            verdict = await call(JUDGE_SYSTEM, PROMPTS[judge.key](case))
     except Exception as error:  # a judge failure must never sink the experiment
         detail = " ".join(str(error).split())[:300]  # API errors carry no secrets
         return {
