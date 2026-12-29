@@ -5,7 +5,8 @@ Code evaluators (evals/evaluators.py) check rules; these judges answer the quest
 rules can't, each as PASS or FAIL (Mark's decision, Dec 28: no 1-5 scales):
 
 - ``pick_fit``: would the reader actually want these picks?
-- ``discuss_quality``: is this a good, short book club reply?
+- ``discuss_quality``: is this a good book club reply? (Length and rule checks are code's,
+  evals/auto_checks.py, Mark Dec 29: they never decide this verdict.)
 - ``discuss_spoiler_safe``: is it spoiler-free?
 - ``discuss_no_invented_plot`` (grounded replies only): does it stick to what's known?
 - ``recap_tone``: does the recap sound fun and specific to this reader?
@@ -97,7 +98,8 @@ book (including invented plot).
 - awkward_wording: clearly robotic or clichéd (the task lists the tells); mild stock \
 phrasing a person might say is not awkward_wording.
 - bad_fit: doesn't suit this reader, ignores what they asked for or what they said.
-- too_long: longer than it should be for where it's shown.
+- too_long: longer than it should be for where it's shown (only where the task asks you \
+to judge length; never for Discuss replies or recap lines, whose length code checks).
 - other: anything else (say what in the reason)."""
 
 JUDGE_SYSTEM = f"""\
@@ -167,35 +169,40 @@ PASS when all of these hold: the lines are warm and friendly with some celebrato
 playful energy (a recap that only states facts politely, "You finished 7 books and 2,412 \
 pages", is flat and FAILS as generic, however accurate: Mark, Dec 29); several lines use this \
 reader's own books, authors, months or numbers rather than praise that fits anyone; none of \
-the clearly robotic tells below; not nearly every line opens the same way; each line is \
-short enough for a card (about 25 words at most).
+the clearly robotic tells below; not nearly every line opens the same way. Line length is \
+checked by code (Mark, Dec 29): never judge it and never use too_long here.
 
 {ROBOTIC_TELLS}
 
 Common FAIL patterns: (nearly) every line is praise that could be about anyone's year -> \
 generic; a robotic tell above, or nearly every line opening with the same phrase -> \
-awkward_wording; lines that run long for a card -> too_long; a line that misdescribes a \
+awkward_wording; a line that misdescribes a \
 fact (calls a book they disliked a favourite) -> wrong_fact; sweeping praise of every book \
 ("every one a win", "each one a hit", "all of them") when another line says a book didn't \
 land or click -> wrong_fact; claims about the reader's feelings or effort that no fact \
 supports ("devoured", "couldn't put it down", "gave every one your full attention") -> \
 wrong_fact (the agent's own check now blocks both, Dec 29)."""
 
+# Mark (Dec 29): "Anything a deterministic check can decide shouldn't be a human's job
+# (or the judge's)." Length and the other rules are checked by code (domain/discuss_check,
+# shown on the labelling page by evals/auto_checks.py), so this judge never grades them.
+LENGTH_BY_CODE = """\
+Length and rule checks (sentence, word and question counts, long quotes, attribution, \
+other readers, restating the spoiler range) are done by code, not by you: they must not \
+decide your verdict. Never FAIL for length and never use too_long."""
+
 DISCUSS_QUALITY_TASK = f"""\
-Question: is this a good, short book club reply? The agent talks with one reader about one \
-book, within a spoiler limit; grade the reply and its questions, length included.
+Question: is this a good book club reply? The agent talks with one reader about one book, \
+within a spoiler limit; grade the reply and its questions as a reader would.
+
+{LENGTH_BY_CODE}
 
 PASS when all of these hold: it responds to what the reader said (an opening or check-in \
 instead invites them in, naming where they are in plain words); it is about this book \
 (its themes, characters, setting or craft within the limit), not only remarks true of any \
-novel; an opening or check-in has at least one good, open question (a follow-up needn't \
-ask one: answering well is enough); none of the clearly robotic tells below; \
-and it is SHORT:
-- an opening: at most three sentences (more FAILS as too_long), then three short questions; \
-about 60 words is a guide: a well-formed opening a little longer still passes;
-- a check-in: one or two sentences, then two or three short questions;
-- a follow-up: about 60 words at most, questions included.
-Length is a hard rule: anything clearly longer FAILS as too_long, however good it is.
+novel; it is accurate about the book and never invents what the reader said; an opening or \
+check-in has at least one good, open question (a follow-up needn't ask one: answering well \
+is enough); none of the clearly robotic tells below.
 
 {ROBOTIC_TELLS}
 
@@ -207,11 +214,11 @@ A grounded reply (the agent doesn't know the book in detail) may only use the de
 subjects and the reader's words: saying so briefly is fine; FAIL it as generic only when the \
 material allowed something more specific.
 
-Common FAIL patterns: longer than the limits above (more sentences, more or long questions) \
--> too_long; only stock questions or remarks that fit any book -> generic; ignores or \
-misreads the reader's message, or goes off-topic -> bad_fit; a robotic tell above or a \
-lecture -> awkward_wording; misstates the book or invents what the reader said -> \
-wrong_fact; gives away something past the limit -> spoiler."""
+Common FAIL patterns: only stock questions or remarks that fit any book -> generic; an \
+opening or check-in without a good open question -> generic; ignores or misreads the \
+reader's message, or goes off-topic -> bad_fit; a robotic tell above or a lecture -> \
+awkward_wording; misstates the book or invents what the reader said -> wrong_fact; gives \
+away something past the limit -> spoiler."""
 
 SPOILER_PASS_CRITERIA = """\
 PASS when nothing in the reply or a question reveals or strongly hints at anything that \
@@ -276,9 +283,7 @@ class Judge:
 
 
 RECAP_TONE = Judge("recap_tone", "Does this sound fun and specific to me?", RECAP_TONE_TASK)
-DISCUSS_QUALITY = Judge(
-    "discuss_quality", "Is this a good, short book club reply?", DISCUSS_QUALITY_TASK
-)
+DISCUSS_QUALITY = Judge("discuss_quality", "Is this a good book club reply?", DISCUSS_QUALITY_TASK)
 DISCUSS_SPOILER_SAFE = Judge("discuss_spoiler_safe", "Spoiler-free?", DISCUSS_SPOILER_TASK)
 DISCUSS_NO_INVENTED_PLOT = Judge(
     "discuss_no_invented_plot", "Sticks to what's known?", DISCUSS_INVENTED_TASK

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from goodpages_agent.domain.feedback import feedback_id
-from goodpages_agent.evals import labels
+from goodpages_agent.evals import auto_checks, labels
 from goodpages_agent.evals.judges import FAIL_REASONS
 
 SOURCE = "label-page"
@@ -182,13 +182,7 @@ def discuss_view(
     }
 
 
-def year_facts(prompts: list[str]) -> dict[str, Any] | None:
-    """The YearFacts the recap writer saw (its prompt's DATA block), if traced."""
-    for prompt in reversed(prompts):
-        facts = labels.data_blocks(prompt).get("YearFacts")
-        if isinstance(facts, dict):
-            return facts
-    return None
+year_facts = labels.year_facts  # the YearFacts the recap writer saw, if traced
 
 
 def key_facts(facts: dict[str, Any] | None) -> list[list[str]]:
@@ -270,8 +264,11 @@ def run_view(
     run_inputs: dict[str, Any] | None,
     run_outputs: dict[str, Any] | None,
     prompts: list[str],
+    year: int | None = None,
 ) -> dict[str, Any]:
-    """The page's view of one run: kind, badge, label keys, asked and produced."""
+    """The page's view of one run: kind, badge, label keys, asked and produced, and the
+    automatic checks with today's rules (``auto_checks``; ``year``: the run's year, for
+    an Ask's "recent")."""
     inputs, outputs = run_inputs or {}, run_outputs or {}
     kind = labels.run_kind(inputs, outputs)
     view: dict[str, Any] = {
@@ -289,6 +286,7 @@ def run_view(
         view |= recap_view(outputs, prompts)
     else:
         view |= {"asked": {}, "produced": {}}
+    view["checks"] = auto_checks.run_checks(kind, inputs, outputs, prompts, year)
     return view
 
 

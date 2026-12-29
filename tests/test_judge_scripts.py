@@ -325,6 +325,9 @@ def test_judge_agreement_with_the_fake_judge(monkeypatch, capsys) -> None:
     assert "label_recap_tone" in out and "disagree label_recap_tone" not in out
     assert "kappa" in out and "spearman" not in out.lower()
     assert "you: generic 1, spoiler 1, bad_fit 1" in out and "judge: none" in out
+    # The automatic checks, apart from the agreement table (Discuss: 1 question, too few).
+    assert "Automatic checks (today's rules" in out
+    assert "discuss  1 runs, 1 break at least one rule" in out
 
 
 def test_online_judge_rule_body() -> None:

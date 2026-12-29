@@ -204,7 +204,7 @@ class Store:
         row = self.rows[run_id]
         kind = labels.run_kind(row.get("inputs"), row.get("outputs"))
         prompts = self.prompts(run_id) if kind in labels.PROMPT_KINDS else []
-        view = lp.run_view(row.get("inputs"), row.get("outputs"), prompts)
+        view = lp.run_view(row.get("inputs"), row.get("outputs"), prompts, run_year(row))
         return view | {
             "id": run_id,
             "url": self.trace_url(run_id),
@@ -278,6 +278,12 @@ class Store:
             "completed": completed,
             "progress": lp.progress(items),
         }
+
+
+def run_year(row: dict[str, Any]) -> int | None:
+    """The year the run started (for an Ask's "recent" in the automatic checks)."""
+    start = str(row.get("start_time") or "")
+    return int(start[:4]) if start[:4].isdigit() else None
 
 
 def make_handler(store: Store):

@@ -12,7 +12,11 @@ runs that have labels, and prints per key: % same pass/fail, Cohen's kappa,
 your and the judge's pass rates, the confusion counts (judge pass / you fail
 and judge fail / you pass), every disagreement with the judge's reason, and
 the most common fail reasons (yours from label_fail_reasons, the judges' from
-their failed answers). Changes nothing in LangSmith. Needs LANGSMITH_API_KEY.
+their failed answers). Then, separately, the automatic checks (evals/auto_checks.py,
+the labelling page's panel): per kind, how many labelled runs break at least one rule
+under today's rules, and which rules. Code decides those; they aren't judgment, so
+they're not in the agreement table. Changes nothing in LangSmith. Needs
+LANGSMITH_API_KEY.
 """
 
 import argparse
@@ -24,7 +28,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
-from goodpages_agent.evals import labels  # noqa: E402
+from goodpages_agent.evals import auto_checks, labels  # noqa: E402
 from goodpages_agent.evals.judges import (  # noqa: E402
     DISCUSS_NO_INVENTED_PLOT,
     DISCUSS_QUALITY,
@@ -80,10 +84,15 @@ def trace_prompts(client, trace_id) -> list[str]:
     return prompts
 
 
-def judge_input(client, run) -> tuple[str, dict[str, Any] | None]:
+def judge_input(client, run) -> tuple[str, dict[str, Any] | None, dict[str, Any] | None]:
+    """The run's kind, the judge's input and the automatic checks (today's rules)."""
     kind = labels.run_kind(run.inputs, run.outputs)
-    prompts = trace_prompts(client, run.trace_id) if kind == "discuss" else []
-    return kind, labels.judge_case(kind, run.inputs or {}, run.outputs or {}, prompts)
+    prompts = trace_prompts(client, run.trace_id) if kind in labels.PROMPT_KINDS else []
+    inputs, outputs = run.inputs or {}, run.outputs or {}
+    start = getattr(run, "start_time", None)
+    year = start.year if start else None
+    checks = auto_checks.run_checks(kind, inputs, outputs, prompts, year)
+    return kind, labels.judge_case(kind, inputs, outputs, prompts), checks
 
 
 async def judge_run(kind: str, case: dict[str, Any] | None, call: JudgeCall) -> dict[str, Any]:
@@ -96,7 +105,7 @@ async def judge_run(kind: str, case: dict[str, Any] | None, call: JudgeCall) -> 
 
 async def agreement(
     client, call: JudgeCall
-) -> tuple[list[labels.KeyAgreement], labels.ReasonCounts]:
+) -> tuple[list[labels.KeyAgreement], labels.ReasonCounts, dict[str, dict[str, Any]]]:
     queue = list(client.list_annotation_queues(name=labels.QUEUE_NAME))
     if not queue:
         raise SystemExit(f"No {labels.QUEUE_NAME} queue: run scripts/label_queue.py first.")
@@ -108,9 +117,11 @@ async def agreement(
     pairs: list[labels.Pair] = []
     failures: list[str] = []
     reasons: list[tuple[list[str], list[str]]] = []
+    checked: list[tuple[str, dict[str, Any] | None]] = []
     for run_id, values in human.items():
         run = client.read_run(run_id)
-        kind, case = judge_input(client, run)
+        kind, case, checks = judge_input(client, run)
+        checked.append((kind, checks))
         results = await judge_run(kind, case, call)
         for r in results.values():
             if r.get("score") is None and str(r.get("comment", "")).startswith("judge failed"):
@@ -119,7 +130,11 @@ async def agreement(
         reasons.append((human_reasons.get(run_id, []), labels.judge_fail_reasons(results)))
     if failures:
         print(f"{len(failures)} judge calls failed; the first: {failures[0]}")
-    return labels.agreement_by_key(pairs), labels.reason_counts(reasons)
+    return (
+        labels.agreement_by_key(pairs),
+        labels.reason_counts(reasons),
+        auto_checks.checks_summary(checked),
+    )
 
 
 def main() -> int:
@@ -139,8 +154,10 @@ def main() -> int:
         from scripts.compare_models import real_judge
 
         call = real_judge(args.judge_model)
-    report, reasons = asyncio.run(agreement(Client(), call))
+    report, reasons, checks = asyncio.run(agreement(Client(), call))
     print(labels.format_agreement(report, reasons))
+    print()
+    print(auto_checks.format_checks_summary(checks))
     return 0
 
 

@@ -85,3 +85,12 @@ button { font: inherit; }
 li.mentioned { font-weight: 600; }
 .series { font-size: 0.9em; font-weight: normal; }
 .series-line .series { display: block; margin: -0.4em 0 0.6em; }
+
+.checks { margin-bottom: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fbfaf7; font-size: 13px; }
+.checks h2 { margin-bottom: 6px; }
+.checks .section { font-weight: 600; margin: 6px 0 2px; }
+.checks .check { display: grid; grid-template-columns: 1.4em max-content 1fr; gap: 0 6px; }
+.checks .check.ok .mark { color: var(--ok); }
+.checks .check.bad { color: var(--warn); }
+.checks .check .detail { color: var(--muted); }
+.checks .check.bad .detail { color: var(--warn); }

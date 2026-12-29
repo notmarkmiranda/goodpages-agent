@@ -95,6 +95,12 @@ def _words(text: str) -> int:
     return len(_WORD.findall(text))
 
 
+def word_count(text: str, names: Iterable[str | None] = ()) -> int:
+    """Words in the text as the length rules count them (the book's title and author
+    left out)."""
+    return _words(without_names(text, names))
+
+
 QUESTION_RANGE: dict[str, tuple[int, int]] = {
     "opening": (MIN_OPENING_QUESTIONS, MAX_OPENING_QUESTIONS),
     "check_in": (MIN_CHECK_IN_QUESTIONS, MAX_CHECK_IN_QUESTIONS),

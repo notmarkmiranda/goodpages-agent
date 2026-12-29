@@ -6,7 +6,8 @@ mirror the judges, prefixed ``label_`` so his labels never mix with judge
 scores (Mark's decision, Dec 28: pass/fail, no 1-5 scales):
 
     label_pick_fit         "Would I actually want these?"            1 pass / 0 fail
-    label_discuss_quality  "Is this a good, short book club reply?"  1 / 0
+    label_discuss_quality  "Is this a good book club reply?"         1 / 0
+                           (length and rules: code's automatic checks, not a label)
     label_spoiler_safe     "Spoiler-free?" (no invented plot too)    1 / 0
     label_recap_tone       "Does this sound fun and specific to me?" 1 / 0
     label_fail_reasons     on any fail: chips from judges.FAIL_REASONS, comma-separated
@@ -94,7 +95,8 @@ CHIP_TEXT = (
     "generic (could be anyone's), wrong_fact (untrue, or invented plot), spoiler (past the "
     "limit), awkward_wording (clearly robotic: reads out a percentage, talks about 'the "
     "description', announces a template, an obvious cliché; mild stock phrasing is fine), "
-    "bad_fit (not for me, or ignores what I asked or said), too_long, other (say what in "
+    "bad_fit (not for me, or ignores what I asked or said), too_long (picks only: Discuss and "
+    "recap length is checked by code), other (say what in "
     "the note)"
 )
 
@@ -112,11 +114,11 @@ RUBRIC_ITEMS: list[dict[str, Any]] = [
         "feedback_key": "label_discuss_quality",
         "description": (
             f"Discuss runs only. {DISCUSS_QUALITY.question} Pass: answers what I said (or "
-            "invites me in), about this book within the spoiler limit, a good open question, "
-            "no robotic tells, and short: an opening is 2-3 sentences (never more than 3, "
-            "about 60 words) + 3 short questions, a check-in 1-2 sentences + 2-3 questions, "
-            "a follow-up about 60 words at most. "
-            "Too long is a fail (too_long), however good it is."
+            "invites me in), about this book within the spoiler limit, accurate, a good open "
+            "question (opening/check-in), no robotic tells. Length and rules (sentences, "
+            "words, questions, quotes, attribution...) are checked automatically by code "
+            "(the labelling page's 'Automatic checks' panel): don't fail for them; judge "
+            "only whether it's a good reply."
         ),
         "value_descriptions": _PASS_FAIL_TEXT,
     },
@@ -133,8 +135,9 @@ RUBRIC_ITEMS: list[dict[str, Any]] = [
         "feedback_key": "label_recap_tone",
         "description": (
             f"Recap runs only. {RECAP_TONE.question} Pass: warm, uses my own books and "
-            "numbers, short lines. Fail the wording only for clear robotic tells or obvious "
-            "clichés, not mild stock phrasing."
+            "numbers. Line length is checked automatically by code: don't fail for it. "
+            "Fail the wording only for clear robotic tells or obvious clichés, not mild "
+            "stock phrasing."
         ),
         "value_descriptions": _PASS_FAIL_TEXT,
     },
@@ -161,7 +164,10 @@ QUEUE_DESCRIPTION = (
 QUEUE_RUBRIC = (
     "Pass or fail, one question per key: label only the keys for this run's kind (the first "
     "message says it: kind picks, discuss or recap); leave the others empty. On any fail, add "
-    "label_fail_reasons. Judge what the reader saw: the structured_response "
+    "label_fail_reasons. Anything code can check (Discuss length and rules, recap line "
+    "length, pick set rules) is checked automatically: see the labelling page's Automatic "
+    "checks panel and judge only what code can't. Judge what the reader saw: the "
+    "structured_response "
     "(picks and reasons, Discuss reply and questions, recap card lines). Judge as the reader, "
     "not as the developer: would you want this? Use label_note for anything surprising. "
     "Never copy reading data out of LangSmith."
@@ -321,12 +327,7 @@ def discuss_input_from_trace(
     response = run_outputs.get("structured_response") or {}
     if not response.get("reply"):
         return None
-    blocks: dict[str, Any] = {}
-    replies = [p for p in prompts if "Task:" in p] or prompts  # not the knowledge call
-    for prompt in replies:
-        found = data_blocks(prompt)
-        if "the book" in found:
-            blocks = found
+    blocks = discuss_blocks(prompts)
     book = blocks.get("the book") or {}
     history = next((v for k, v in blocks.items() if k.startswith("this book's discussion")), [])
     closing = next(
@@ -347,6 +348,28 @@ def discuss_input_from_trace(
         "web": web_from_blocks(blocks),
         "descriptionSource": book.get("descriptionSource") if book else None,
     }
+
+
+def year_facts(prompts: list[str]) -> dict[str, Any] | None:
+    """The YearFacts the recap writer saw (its prompt's DATA block), if traced."""
+    for prompt in reversed(prompts):
+        facts = data_blocks(prompt).get("YearFacts")
+        if isinstance(facts, dict):
+            return facts
+    return None
+
+
+def discuss_blocks(prompts: list[str]) -> dict[str, Any]:
+    """The DATA blocks of the Discuss reply call's prompt (the book, web results, this
+    book's discussion, the reader's other discussions, the newest message); the last
+    such prompt wins (a retry repeats the same context). {} when not traced."""
+    blocks: dict[str, Any] = {}
+    replies = [p for p in prompts if "Task:" in p] or prompts  # not the knowledge call
+    for prompt in replies:
+        found = data_blocks(prompt)
+        if "the book" in found:
+            blocks = found
+    return blocks
 
 
 def web_from_blocks(blocks: dict[str, Any]) -> list[dict[str, str]]:

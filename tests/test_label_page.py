@@ -80,7 +80,7 @@ def test_discuss_view_reuses_the_judge_input() -> None:
         "label_note",
     ]
     assert view["questions"] == {
-        "label_discuss_quality": "Is this a good, short book club reply?",
+        "label_discuss_quality": "Is this a good book club reply?",
         "label_spoiler_safe": "Spoiler-free?",
     }
     assert view["asked"] == {
@@ -441,6 +441,11 @@ def test_server_builds_each_run_view(server) -> None:
     assert discuss["asked"]["title"] == "Tidewater"  # from the trace's model-call prompts
     _, picks = call(f"{base}/api/run/{PICKS_ID}")
     assert len(picks["produced"]["picks"]) == 2
+    # The automatic checks panel (today's rules) for every labelable kind.
+    for view in (recap, discuss, picks):
+        assert view["checks"]["title"] == "Automatic checks (today's rules)"
+    count = picks["checks"]["sections"][0]["rows"][0]
+    assert count["rule"] == "count" and count["ok"] is False  # two picks
     assert call(f"{base}/api/run/00000000-0000-4000-8000-0000000000ff")[0] == 404
     assert call(f"{base}/api/run/not-a-uuid")[0] == 404
 
@@ -526,6 +531,8 @@ def test_server_serves_the_page(server) -> None:
     assert 'keys: ["p", "f"]' in script and 'keys: ["s", "x"]' in script
     assert "/^[1-7]$/" in script and "/^[1-5]$/" not in script
     assert 'id="fail-panel"' in page and 'id="chips"' in page
+    assert 'id="checks"' in page and "renderChecks" in script
+    assert "Length and rules are checked automatically" in script
     from goodpages_agent.evals.judges import FAIL_REASONS
 
     for chip in FAIL_REASONS:

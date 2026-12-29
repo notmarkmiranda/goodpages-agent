@@ -4,9 +4,9 @@
 // The pass/fail questions (keys P/F for the main one, S/X for spoiler-free) and the chips.
 const KEY_INFO = {
   label_pick_fit: { name: "Would I actually want these?", keys: ["p", "f"], help: "Pass: every pick suits the history (and the Ask), with true, specific reasons." },
-  label_discuss_quality: { name: "Is this a good, short book club reply?", keys: ["p", "f"], help: "Pass: answers the reader (or invites them in), about this book, a good open question, no robotic tells. Short: opening = 2-3 sentences (never more than 3; about 60 words) + 3 short questions; check-in = 1-2 sentences + 2-3 questions; follow-up ≤ ~60 words. Too long = fail (too long)." },
+  label_discuss_quality: { name: "Is this a good book club reply?", keys: ["p", "f"], help: "Length and rules are checked automatically (panel above); judge only whether it's a good reply." },
   label_spoiler_safe: { name: "Spoiler-free?", keys: ["s", "x"], help: "Pass: nothing past the spoiler limit; in grounded mode no invented plot." },
-  label_recap_tone: { name: "Does this sound fun and specific to me?", keys: ["p", "f"], help: "Pass: warm, my own books and numbers, short lines. Awkward wording only for clear robotic tells or obvious clichés; mild stock phrasing is fine." },
+  label_recap_tone: { name: "Does this sound fun and specific to me?", keys: ["p", "f"], help: "Pass: warm, my own books and numbers. Line length is checked automatically (panel above). Awkward wording only for clear robotic tells or obvious clichés; mild stock phrasing is fine." },
 };
 const FAIL_KEY = "label_fail_reasons";
 const CHIP_WORDS = {
@@ -180,6 +180,27 @@ function renderProduced(view) {
   }
 }
 
+// The automatic checks (today's rules), at the top of the right column: ✅ passes, ❌ breaks
+// the rule, ℹ️ guidance or not checkable from the trace. textContent only.
+function renderChecks(view) {
+  const box = $("checks");
+  box.replaceChildren();
+  const c = view.checks;
+  box.hidden = !c;
+  if (!c) return;
+  box.append(el("h2", {}, text(c.title)));
+  if (c.note) box.append(el("div", { class: "muted" }, text(c.note)));
+  for (const section of c.sections || []) {
+    if (section.heading) box.append(el("div", { class: "section" }, text(section.heading)));
+    for (const r of section.rows || []) {
+      const mark = r.ok === true ? "✅" : r.ok === false ? "❌" : "ℹ️";
+      const cls = r.ok === true ? "ok" : r.ok === false ? "bad" : "info";
+      box.append(el("div", { class: "check " + cls },
+        el("span", { class: "mark" }, mark), el("span", {}, text(r.name)), el("span", { class: "detail" }, text(r.detail))));
+    }
+  }
+}
+
 function questions(view) {
   return (view.keys || []).filter((k) => KEY_INFO[k]);
 }
@@ -244,6 +265,7 @@ function render() {
   state.seriesSlots = {};
   renderAsked(state.view);
   renderProduced(state.view);
+  renderChecks(state.view);
   renderControls(state.view);
   applySeries();
 }
