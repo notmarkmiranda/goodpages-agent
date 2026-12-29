@@ -140,11 +140,10 @@ def stage_words(limit: int) -> str:
 
 # Clearly robotic tells (Dec 28 calibration: Mark passed replies the judge failed for
 # mild stock phrasing; only these, and the facts, fail now).
+# Mark (Dec 29): "what a year" and "page-turner" are things a friend would say; dropped.
 CLICHES = (
-    "what a year",
     "bookworm",
     "literary journey",
-    "page-turner",
     "dive into",
     "delve",
     "tapestry",
@@ -164,7 +163,9 @@ Question: does this "Your Year in Pages" recap sound fun and specific to this re
 one short line per card, shown one card at a time (like a yearly reading recap). The numbers \
 and titles were already checked by code; judge the writing.
 
-PASS when all of these hold: the lines are warm and friendly; several lines use this \
+PASS when all of these hold: the lines are warm and friendly with some celebratory or \
+playful energy (a recap that only states facts politely, "You finished 7 books and 2,412 \
+pages", is flat and FAILS as generic, however accurate: Mark, Dec 29); several lines use this \
 reader's own books, authors, months or numbers rather than praise that fits anyone; none of \
 the clearly robotic tells below; not nearly every line opens the same way; each line is \
 short enough for a card (about 25 words at most).
