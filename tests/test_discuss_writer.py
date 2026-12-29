@@ -278,11 +278,11 @@ def test_follow_up_with_history_is_not_a_check_in() -> None:
     assert "Kind: follow-up." in result.note
 
 
-def test_long_opening_reply_is_retried_then_falls_back_short() -> None:
-    long = answer("word " * 50, OPENING_QUESTIONS)
+def test_a_four_sentence_opening_is_retried_then_falls_back_short() -> None:
+    long = answer("One here. Two here. Three here. Four here.", OPENING_QUESTIONS)
     result, _ = run(book(), write(long, long))
     assert result.outcome == "fallback"
-    assert "opening reply is 50 words" in result.problems[0]
+    assert "opening reply is 4 sentences" in result.problems[0]
     assert len(result.response.reply.split()) <= 45
     assert 3 <= len(result.response.questions) <= 5
     assert "Kind: opening." in result.note
@@ -292,8 +292,8 @@ def test_opening_prompt_asks_for_a_short_intro() -> None:
     writer = write(answer(INTRO, OPENING_QUESTIONS))
     run(book(), writer)
     prompt = writer.prompts[0][1]
-    assert "exactly one sentence (at most 25 words)" in prompt
-    assert "No premise recap" in prompt and "Last time you talked" not in prompt
+    assert "2 or 3 sentences, never more (about 60 words)" in prompt
+    assert "Last time you talked" not in prompt
 
 
 # --- Attribution (Dec 29) -------------------------------------------------------------

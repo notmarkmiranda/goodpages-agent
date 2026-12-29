@@ -113,7 +113,7 @@ def test_pick_fit_prompt_shows_the_shelves_as_data() -> None:
 def test_discuss_quality_asks_for_short_replies() -> None:
     task = j.DISCUSS_QUALITY_TASK
     assert j.DISCUSS_QUALITY.key == "discuss_quality"
-    assert "one sentence, then three short questions" in task
+    assert "at most three sentences (more FAILS as too_long)" in task
     assert "about 60 words at most" in task and "FAILS as too_long" in task
 
 

@@ -40,10 +40,13 @@ from goodpages_agent.domain.discuss import (
     MAX_FOLLOW_UP_WORDS,
     MAX_INTRO_WORDS,
     MAX_OPENING_QUESTIONS,
+    MAX_OPENING_SENTENCES,
+    MAX_OPENING_WORDS,
     MAX_QUESTION_WORDS,
     MAX_QUESTIONS,
     MIN_CHECK_IN_QUESTIONS,
     MIN_OPENING_QUESTIONS,
+    MIN_OPENING_SENTENCES,
     DiscussCopy,
     Mode,
 )
@@ -141,8 +144,18 @@ def shape_problems(copy: DiscussCopy, mode: Mode, names: Iterable[str | None] = 
     elif mode == "follow_up":
         if n > MAX_FOLLOW_UP_WORDS:
             problems.append(f"the reply is {n} words; keep it to {MAX_FOLLOW_UP_WORDS} at most")
+    elif mode == "opening":
+        # Mark (Dec 29): at most three sentences is a hard rule; about MAX_OPENING_WORDS
+        # words is only guidance (a well-formed, slightly longer opening is fine).
+        sentences = sentence_count(copy.reply, names)
+        if sentences > MAX_OPENING_SENTENCES:
+            problems.append(
+                f"the opening reply is {sentences} sentences; use at most "
+                f"{MAX_OPENING_SENTENCES} (ideally {MIN_OPENING_SENTENCES} or "
+                f"{MAX_OPENING_SENTENCES}, about {MAX_OPENING_WORDS} words)"
+            )
     else:
-        kind = "opening" if mode == "opening" else "check-in"
+        kind = "check-in"
         sentences = sentence_count(copy.reply, names)
         if sentences != 1:
             problems.append(

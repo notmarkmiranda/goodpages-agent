@@ -44,15 +44,18 @@ AGENT_VERSION = "discuss-v1"
 KNOWLEDGE_CUTOFF_YEAR = 2025
 
 MAX_MESSAGE_CHARS = 2000  # the reader's message (OWASP: unbounded input)
-# Shorter replies (Mark, Dec 29): an opening is exactly one sentence (at most
-# MAX_INTRO_WORDS words, the book's title not counted) naming how far it can go,
-# then exactly three questions; a check-in is one sentence and 2 or 3 questions;
+# Shorter replies (Mark, Dec 29): an opening is 2 or 3 sentences (never more than 3, a
+# hard rule; about MAX_OPENING_WORDS words, guidance only) naming how far it can go and
+# inviting the reader in, then exactly three questions; a check-in is one sentence (at
+# most MAX_INTRO_WORDS) and 2 or 3 questions;
 # a follow-up is at most MAX_FOLLOW_UP_WORDS words. Every question at most
 # MAX_QUESTION_WORDS words.
 MIN_OPENING_QUESTIONS, MAX_OPENING_QUESTIONS = 3, 3
 MIN_CHECK_IN_QUESTIONS, MAX_CHECK_IN_QUESTIONS = 2, 3
 MAX_QUESTIONS = 3  # a follow-up, only when the reader asks for questions
-MAX_INTRO_WORDS = 25  # the opening or check-in sentence
+MAX_INTRO_WORDS = 25  # the check-in sentence
+MIN_OPENING_SENTENCES, MAX_OPENING_SENTENCES = 2, 3
+MAX_OPENING_WORDS = 60  # guidance in the prompt, not checked
 MAX_FOLLOW_UP_WORDS = 60
 MAX_QUESTION_WORDS = 20
 
@@ -225,8 +228,8 @@ class DiscussCopy(BaseModel):
     """Your book club reply."""
 
     reply: str = Field(
-        description="Your reply to the reader, plain text: one sentence when opening or "
-        f"checking in, at most {MAX_FOLLOW_UP_WORDS} words otherwise."
+        description="Your reply to the reader, plain text: 2 or 3 sentences when opening, "
+        f"one sentence when checking in, at most {MAX_FOLLOW_UP_WORDS} words otherwise."
     )
     questions: list[str] = Field(
         default_factory=list,
@@ -301,10 +304,10 @@ def fallback_questions(book: LibraryBookDetails, limit: int, mode: Mode = "openi
 def fallback_reply(
     book: LibraryBookDetails, limit: int, mode: Mode = "opening", previous: int | None = None
 ) -> str:
-    """The code-built reply: one sentence for an opening (the limit) or a check-in
-    (the move); a follow-up adds one short line before the questions."""
+    """The code-built reply: two sentences for an opening (the limit, an invitation),
+    one for a check-in (the move); a follow-up adds one short line before the questions."""
     if mode == "opening":
-        return limit_sentence(book, limit)
+        return f"{limit_sentence(book, limit)} Here are a few places we could start."
     if mode == "check_in":
         return check_in_sentence(book, previous, limit)
     return f"Let me come at that another way. {limit_sentence(book, limit)}"

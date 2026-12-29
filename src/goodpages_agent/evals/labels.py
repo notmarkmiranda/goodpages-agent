@@ -112,7 +112,7 @@ RUBRIC_ITEMS: list[dict[str, Any]] = [
         "description": (
             f"Discuss runs only. {DISCUSS_QUALITY.question} Pass: answers what I said (or "
             "invites me in), about this book within the spoiler limit, a good open question, "
-            "no robotic tells, and short: an opening is 1 sentence + 3 short questions, a "
+            "no robotic tells, and short: an opening is 2-3 sentences (never more than 3, about 60 words) + 3 short questions, a "
             "check-in 1-2 sentences + 2-3 questions, a follow-up about 60 words at most. "
             "Too long is a fail (too_long), however good it is."
         ),

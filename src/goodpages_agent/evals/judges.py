@@ -185,7 +185,8 @@ instead invites them in, naming where they are in plain words); it is about this
 (its themes, characters, setting or craft within the limit), not only remarks true of any \
 novel; at least one question is a good, open one; none of the clearly robotic tells below; \
 and it is SHORT:
-- an opening: one sentence, then three short questions;
+- an opening: at most three sentences (more FAILS as too_long), then three short questions; \
+about 60 words is a guide: a well-formed opening a little longer still passes;
 - a check-in: one or two sentences, then two or three short questions;
 - a follow-up: about 60 words at most, questions included.
 Length is a hard rule: anything clearly longer FAILS as too_long, however good it is.

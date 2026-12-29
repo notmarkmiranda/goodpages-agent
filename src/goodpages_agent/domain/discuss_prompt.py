@@ -14,10 +14,13 @@ from goodpages_agent.domain.discuss import (
     MAX_CHECK_IN_QUESTIONS,
     MAX_FOLLOW_UP_WORDS,
     MAX_INTRO_WORDS,
+    MAX_OPENING_SENTENCES,
+    MAX_OPENING_WORDS,
     MAX_QUESTION_WORDS,
     MAX_QUESTIONS,
     MIN_CHECK_IN_QUESTIONS,
     MIN_OPENING_QUESTIONS,
+    MIN_OPENING_SENTENCES,
     Mode,
     check_in_sentence,
     discuss_mode,
@@ -99,8 +102,10 @@ messages (this book's discussion, their newest message, or what they said about 
 books; never your own earlier messages). Suggest instead ("you might find...") or ask \
 ("did you...?"). Don't sum up their other reads ("your recent X read focused on...") \
 beyond their own words.
-- Short and succinct: opening or checking in, exactly one sentence (at most \
-{MAX_INTRO_WORDS} words); a follow-up at most {MAX_FOLLOW_UP_WORDS} words. Plain text, no \
+- Short and succinct: an opening is 2 or 3 sentences, never more \
+(about {MAX_OPENING_WORDS} words); \
+a check-in exactly one sentence (at most {MAX_INTRO_WORDS} words); a follow-up at most \
+{MAX_FOLLOW_UP_WORDS} words. Plain text, no \
 lists or headings in the reply.
 - Questions: open-ended, one sentence each, at most {MAX_QUESTION_WORDS} words, sized to \
 the reader's progress, no spoilers.
@@ -202,10 +207,12 @@ def _mode_line(ctx: DiscussContext) -> str:
 def _task_line(ctx: DiscussContext) -> str:
     if ctx.mode == "opening":
         return (
-            f"Task: open the discussion. reply: exactly one sentence (at most {MAX_INTRO_WORDS} "
-            "words) that names how far you can go in plain words (for example: "
-            f'"{limit_sentence(ctx.book, ctx.limit)}"). No premise recap and no second '
-            f"sentence: put the substance into the questions. questions: exactly "
+            f"Task: open the discussion. reply: {MIN_OPENING_SENTENCES} or "
+            f"{MAX_OPENING_SENTENCES} sentences, never more (about {MAX_OPENING_WORDS} words): "
+            "name how far "
+            "you can go in plain words (for example: "
+            f'"{limit_sentence(ctx.book, ctx.limit)}"), then a warm, specific line about the '
+            "book (within the limit) that invites them in. questions: exactly "
             f"{MIN_OPENING_QUESTIONS} book club questions sized to their progress, each at "
             f"most {MAX_QUESTION_WORDS} words."
         )

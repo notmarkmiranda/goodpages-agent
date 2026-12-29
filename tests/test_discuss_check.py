@@ -57,18 +57,20 @@ def test_follow_up_allows_up_to_three_questions() -> None:
     assert "4 questions" in shape_problems(copy("Hi.", four), mode="follow_up")[0]
 
 
-def test_opening_is_exactly_one_sentence_of_at_most_25_words() -> None:
-    short = "You're about halfway, so I'll keep to what you've read."
-    assert shape_problems(copy(short, OPENING_QUESTIONS), mode="opening") == []
-    two = "You're about halfway, so I'll keep to what you've read. Want to dig in?"
-    problems = shape_problems(copy(two, OPENING_QUESTIONS), mode="opening")
-    assert problems == [
-        "the opening reply is 2 sentences; write exactly one sentence that names how far you "
-        "can go in plain words, and put the rest in the questions"
-    ]
-    assert shape_problems(copy("word " * 25 + ".", OPENING_QUESTIONS), mode="opening") == []
-    long = shape_problems(copy("word " * 26 + ".", OPENING_QUESTIONS), mode="opening")
-    assert long == ["the opening reply is 26 words; keep its one sentence to 25 words at most"]
+def test_opening_is_at_most_three_sentences_and_words_are_only_guidance() -> None:
+    """Mark (Dec 29): 2-3 sentences, never more than 3; ~60 words is a guide, not a rule."""
+    red_rising = (
+        "You've finished Red Rising, so the whole book is fair game for us to dig into. "
+        "It's a big, fast ride through a color-coded society, and I'd love to hear what "
+        "stayed with you. Let's start with how the caste system shapes the story from the "
+        "very first pages."
+    )
+    assert shape_problems(copy(red_rising, OPENING_QUESTIONS), mode="opening") == []
+    long_but_three = "word " * 40 + ". " + "word " * 30 + ". Want to dig in?"
+    assert shape_problems(copy(long_but_three, OPENING_QUESTIONS), mode="opening") == []
+    four = "One. Two here. Three here. Four here."
+    problems = shape_problems(copy(four, OPENING_QUESTIONS), mode="opening")
+    assert problems and "4 sentences; use at most 3" in problems[0]
 
 
 def test_check_in_is_one_sentence_too() -> None:

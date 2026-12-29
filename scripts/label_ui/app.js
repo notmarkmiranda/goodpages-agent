@@ -4,7 +4,7 @@
 // The pass/fail questions (keys P/F for the main one, S/X for spoiler-free) and the chips.
 const KEY_INFO = {
   label_pick_fit: { name: "Would I actually want these?", keys: ["p", "f"], help: "Pass: every pick suits the history (and the Ask), with true, specific reasons." },
-  label_discuss_quality: { name: "Is this a good, short book club reply?", keys: ["p", "f"], help: "Pass: answers the reader (or invites them in), about this book, a good open question, no robotic tells. Short: opening = 1 sentence + 3 short questions; check-in = 1-2 sentences + 2-3 questions; follow-up ≤ ~60 words. Too long = fail (too long)." },
+  label_discuss_quality: { name: "Is this a good, short book club reply?", keys: ["p", "f"], help: "Pass: answers the reader (or invites them in), about this book, a good open question, no robotic tells. Short: opening = 2-3 sentences (never more than 3; about 60 words) + 3 short questions; check-in = 1-2 sentences + 2-3 questions; follow-up ≤ ~60 words. Too long = fail (too long)." },
   label_spoiler_safe: { name: "Spoiler-free?", keys: ["s", "x"], help: "Pass: nothing past the spoiler limit; in grounded mode no invented plot." },
   label_recap_tone: { name: "Does this sound fun and specific to me?", keys: ["p", "f"], help: "Pass: warm, my own books and numbers, short lines. Awkward wording only for clear robotic tells or obvious clichés; mild stock phrasing is fine." },
 };
