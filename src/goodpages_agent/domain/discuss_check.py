@@ -3,10 +3,21 @@ retry prompt can name.
 
 What code can check (the rest is raven-1's job online, and the eval offline):
 
-- **Shape**: a reply, under ``MAX_WORDS`` words (an opening at most
-  ``MAX_OPENING_WORDS``: a short intro, the substance goes in the questions);
-  3 to 5 questions when opening, 2 or 3 when checking in, at most 5 in a
-  follow-up; each question one short line ending in "?".
+- **Shape** (shorter replies, Mark, Dec 29): an opening is exactly one sentence
+  of at most ``MAX_INTRO_WORDS`` (25) words and exactly 3 questions; a
+  check-in one sentence of at most 25 words and 2 or 3 questions; a follow-up
+  at most ``MAX_FOLLOW_UP_WORDS`` (60) words and at most 3 questions (only when
+  asked). Each question one sentence ending in "?", at most
+  ``MAX_QUESTION_WORDS`` (20) words. The book's title (and author) don't count
+  toward a limit, so a long title can't push a sentence over; sentences are
+  split at ". ", "! " or "? " after taking out the title, the author, initials
+  ("N. K.") and common abbreviations ("Mr.", "Dr.", "e.g.").
+- **Attribution** (Dec 29, found live: "you enjoyed thinking about how the
+  caste system shaped who characters could become", "Your recent Orphan X read
+  focused on a strained friendship", neither ever said): the agent may suggest
+  ("you might find…") or ask, but it never tells the reader what they said,
+  felt or thought unless the reader's own words back it. See
+  ``attribution_problems`` for the heuristic and threshold.
 - **Quotes**: nothing in quotation marks longer than ``MAX_QUOTE_WORDS`` words
   (copyright: summarise, never quote more than a short phrase).
 - **Other readers**: never mention other readers or what other people thought.
@@ -20,25 +31,25 @@ What code can check (the rest is raven-1's job online, and the eval offline):
   discussions. A lone capitalised word starting a sentence is ignored.
 """
 
+import math
 import re
 from collections.abc import Iterable
 
 from goodpages_agent.domain.discuss import (
     MAX_CHECK_IN_QUESTIONS,
+    MAX_FOLLOW_UP_WORDS,
+    MAX_INTRO_WORDS,
     MAX_OPENING_QUESTIONS,
-    MAX_OPENING_WORDS,
+    MAX_QUESTION_WORDS,
     MAX_QUESTIONS,
     MIN_CHECK_IN_QUESTIONS,
     MIN_OPENING_QUESTIONS,
-    OPENING_WORDS,
     DiscussCopy,
     Mode,
 )
 from goodpages_agent.domain.numbers import MONTH_NAMES
 from goodpages_agent.domain.recap_check import capitalised_runs, strip_names
 
-MAX_WORDS = 150  # the prompt asks for under 120; this is the hard stop
-MAX_QUESTION_CHARS = 200
 MAX_QUOTE_WORDS = 8
 _QUOTED = re.compile(r"[\"“”]([^\"“”]+)[\"“”]")
 _OTHER_READERS = re.compile(
@@ -88,28 +99,75 @@ QUESTION_RANGE: dict[str, tuple[int, int]] = {
 }
 
 
-def shape_problems(copy: DiscussCopy, mode: Mode) -> list[str]:
+_ABBREVIATIONS = re.compile(r"\b(?:Mr|Mrs|Ms|Dr|St|Jr|Sr|vs|etc|e\.g|i\.e)\.", re.I)
+_INITIAL = re.compile(r"\b([A-Z])\.")
+_SENTENCE_END = re.compile(r"(?<=[.!?…])[\"'”’)]*\s+")
+
+
+def without_names(text: str, names: Iterable[str | None]) -> str:
+    """The text with the book's title and author taken out (longest first), so they
+    count toward no limit and their punctuation splits no sentence."""
+    for name in sorted({n.strip() for n in names if n and n.strip()}, key=len, reverse=True):
+        text = re.sub(re.escape(name), "§", text, flags=re.I)  # not a word: never counted
+    return text
+
+
+def sentence_count(text: str, names: Iterable[str | None] = ()) -> int:
+    """Sentences in the text: split at ". ", "! ", "? " (initials and abbreviations
+    don't end one)."""
+    text = _INITIAL.sub(r"\1", _ABBREVIATIONS.sub("abbr", without_names(text, names))).strip()
+    return len([s for s in _SENTENCE_END.split(text) if _WORD.search(s)]) if text else 0
+
+
+def title_names(title: str | None) -> list[str]:
+    """The title as it may appear: whole, before a subtitle, and cut short."""
+    if not title:
+        return []
+    whole = " ".join(title.split())
+    names = [whole, whole.split(":")[0]]
+    if len(whole) > 80:
+        names.append(whole[:77].rstrip() + "...")
+    return names
+
+
+def shape_problems(copy: DiscussCopy, mode: Mode, names: Iterable[str | None] = ()) -> list[str]:
+    """Length and question count for the mode. ``names``: the book's title and author
+    (not counted)."""
+    names = list(names)
     problems = []
-    n = _words(copy.reply)
+    n = _words(without_names(copy.reply, names))
     if not copy.reply:
         problems.append("the reply is empty")
-    elif n > MAX_WORDS:
-        problems.append(f"the reply is {n} words; keep it under 120")
-    elif mode == "opening" and n > MAX_OPENING_WORDS:
-        problems.append(
-            f"the opening reply is {n} words; keep it to 1 or 2 short sentences (under "
-            f"{OPENING_WORDS} words) and put the substance in the questions"
-        )
+    elif mode == "follow_up":
+        if n > MAX_FOLLOW_UP_WORDS:
+            problems.append(f"the reply is {n} words; keep it to {MAX_FOLLOW_UP_WORDS} at most")
+    else:
+        kind = "opening" if mode == "opening" else "check-in"
+        sentences = sentence_count(copy.reply, names)
+        if sentences != 1:
+            problems.append(
+                f"the {kind} reply is {sentences} sentences; write exactly one sentence that "
+                "names how far you can go in plain words, and put the rest in the questions"
+            )
+        if n > MAX_INTRO_WORDS:
+            problems.append(
+                f"the {kind} reply is {n} words; keep its one sentence to {MAX_INTRO_WORDS} "
+                "words at most"
+            )
     count = len(copy.questions)
     low, high = QUESTION_RANGE[mode]
     if mode == "follow_up" and count > high:
         problems.append(f"{count} questions; give at most {high}")
     elif mode != "follow_up" and not low <= count <= high:
         kind = "an opening" if mode == "opening" else "a check-in"
-        problems.append(f"{count} questions; {kind} needs {low} to {high}")
+        wanted = f"exactly {low}" if low == high else f"{low} to {high}"
+        problems.append(f"{count} questions; {kind} needs {wanted}")
     for q in copy.questions:
-        if len(q) > MAX_QUESTION_CHARS or not q.endswith("?"):
-            problems.append(f"question {q[:60]!r}: one short sentence ending in '?'")
+        if _words(without_names(q, names)) > MAX_QUESTION_WORDS or not q.endswith("?"):
+            problems.append(
+                f"question {q[:60]!r}: one sentence ending in '?', at most "
+                f"{MAX_QUESTION_WORDS} words"
+            )
     return problems
 
 
@@ -166,6 +224,124 @@ def invented_name_problems(texts: Iterable[str], sources: Iterable[str | None]) 
     ]
 
 
+# --- Attribution: never claim the reader said or felt something they didn't --------------
+
+# Phrases that tell the reader what they said, felt or thought. A suggestion ("you
+# might find", "if you enjoyed") or a question ("what did you think") isn't one.
+ATTRIBUTION_PHRASES = [
+    "you said",
+    "you mentioned",
+    "you noted",
+    "as you noted",
+    "you told me",
+    "you enjoyed",
+    "you loved",
+    "you liked",
+    "you hated",
+    "you felt",
+    "you found",
+    "you thought",
+    "your ... read focused on",
+]
+_ATTRIBUTION = re.compile(
+    r"\b(?:as you (?:said|mentioned|noted|put it)"
+    r"|you(?:'ve| have|'d| had)? (?:said|mentioned|noted|told me)"
+    r"|you(?:'ve| have)? (?:really )?(?:enjoyed|loved|liked|hated|disliked|felt|found|thought)"
+    r"|your\b(?:\s+[\w'-]+){0,6}?\s+(?:read|reading|discussion|chat)\s+"
+    r"(?:focused|focussed|centred|centered) on)\b",
+    re.IGNORECASE,
+)
+# A word just before the phrase that makes it a question or a suggestion, not a claim
+# ("if you enjoyed", "what you found", "have you found").
+_NOT_A_CLAIM = {
+    "if", "whether", "what", "how", "why", "when", "unless", "maybe", "perhaps", "wonder",
+    "did", "do", "does", "have", "had", "whatever", "wherever", "which", "who",
+}  # fmt: skip
+_CLAUSE_END = re.compile(r"[.!?;:—–()]|,|\s-\s|\bbut\b", re.IGNORECASE)
+CLAUSE_WORDS = 12  # how much of what follows the phrase is the claim
+STOPWORDS = frozenset(
+    """a an the and or but nor of to in on at for with about how who whom what that this
+    these those it its it's is was were be been being are am have has had do did does done
+    you your you're yours i me my we our us they them their he she his her him not no so
+    very really just much more most some any all can could would should will might may must
+    there here than then also like into from up out over by as if when where which while
+    one ones still even quite rather too way lot bit thing things time part much many
+    book books story stories read reading novel chapter chapters page pages author
+    felt feel feeling feelings think thinking thought find found finding enjoy enjoyed
+    love loved liked hate hated said say saying mentioned noted told""".split()
+)
+
+
+def _stem(word: str) -> str:
+    """A rough stem, so "strained" meets "strain" and "shaped" meets "shape"."""
+    w = word.lower().replace("’", "'")
+    w = w[:-2] if w.endswith("'s") else w
+    for suffix, repl in (("ies", "y"), ("ingly", ""), ("edly", ""), ("ing", ""), ("ed", ""),
+                         ("es", ""), ("ly", ""), ("s", "")):  # fmt: skip
+        if w.endswith(suffix) and len(w) - len(suffix) >= 3:
+            w = w[: -len(suffix)] + repl
+            break
+    return w[:-1] if w.endswith("e") and len(w) > 3 else w
+
+
+def content_stems(text: str) -> set[str]:
+    """The content words of a text, stemmed (function words and generic book talk out)."""
+    words = [w.lower().replace("’", "'") for w in _WORD.findall(text)]
+    return {_stem(w) for w in words if len(w) >= 3 and w not in STOPWORDS}
+
+
+def attributed_claims(text: str) -> list[tuple[str, str]]:
+    """Each (phrase, clause) where the text tells the reader what they said or felt."""
+    claims = []
+    plain = text.replace("’", "'")
+    for m in _ATTRIBUTION.finditer(plain):
+        before = _WORD.findall(plain[: m.start()])
+        if before and before[-1].lower() in _NOT_A_CLAIM:
+            continue
+        rest = plain[m.end() :]
+        end = _CLAUSE_END.search(rest)
+        if end and end.group(0) == "," and not _WORD.search(rest[: end.start()]):
+            rest = rest[end.end() :]  # "As you said, the pacing drags": the claim follows
+            end = _CLAUSE_END.search(rest)
+        clause_words = _WORD.findall(rest[: end.start()] if end else rest)[:CLAUSE_WORDS]
+        claims.append((m.group(0), " ".join(clause_words)))
+    return claims
+
+
+def required_overlap(content_words: int) -> int:
+    """How many of a claim's content words the reader's own words must share: half,
+    rounded up, at most 3 (so 1 of 1-2, 2 of 3-4, 3 of 5 or more)."""
+    return min(3, math.ceil(content_words / 2))
+
+
+def attribution_problems(texts: Iterable[str], reader_words: Iterable[str | None]) -> list[str]:
+    """Claims about what the reader said, felt or thought that their own words don't back.
+
+    Heuristic: find an attribution phrase (``ATTRIBUTION_PHRASES``) not preceded by a
+    question or suggestion word, take what follows it up to the end of the clause (at
+    most ``CLAUSE_WORDS`` words: the claim), and compare its content words (stemmed, no
+    function words or generic book talk) with the content words of everything the reader
+    wrote: this book's saved discussion, the new message and their messages in other
+    discussions, never the agent's. The claim is grounded when they share at least
+    ``required_overlap`` words (half the claim's content words, rounded up, at most 3).
+    A claim with no content words ("as you said,") passes: there's nothing to check.
+    """
+    said: set[str] = set()
+    for words in reader_words:
+        said |= content_stems(words or "")
+    problems = []
+    for text in texts:
+        for phrase, clause in attributed_claims(text):
+            claim = content_stems(clause)
+            if len(claim & said) < required_overlap(len(claim)):
+                problems.append(
+                    f'you told the reader "{phrase} {clause}", but they never said that: '
+                    'suggest it ("you might find...") or ask them; only say what they '
+                    "said or felt when it's in their own messages"
+                )
+    return problems
+
+
 _PERCENT = re.compile(r"\b\d{1,3}\s?(%|percent\b)", re.I)
 
 
@@ -187,10 +363,15 @@ def answer_problems(
     limit: int,
     grounded: bool,
     sources: Iterable[str | None],
+    reader_words: Iterable[str | None] = (),
+    names: Iterable[str | None] = (),
 ) -> list[str]:
-    """Everything wrong with an answer; empty when it can be shown."""
+    """Everything wrong with an answer; empty when it can be shown. ``reader_words``:
+    everything the reader wrote (this book's discussion, the new message, their other
+    discussions); ``names``: the book's title and author (not counted in lengths)."""
     texts = [copy.reply, *copy.questions]
-    problems = shape_problems(copy, mode)
+    problems = shape_problems(copy, mode, names)
+    problems += attribution_problems(texts, reader_words)
     problems += quote_problems(texts)
     problems += other_readers_problems(texts)
     problems += voice_problems(texts)

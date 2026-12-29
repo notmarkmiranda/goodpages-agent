@@ -6,9 +6,13 @@ from discuss_fixtures import OPENING_QUESTIONS
 from goodpages_agent.domain.discuss import DiscussCopy
 from goodpages_agent.domain.discuss_check import (
     answer_problems,
+    attribution_problems,
+    content_stems,
     invented_name_problems,
     other_readers_problems,
     quote_problems,
+    required_overlap,
+    sentence_count,
     shape_problems,
     spoiler_word_problems,
     voice_problems,
@@ -27,11 +31,13 @@ def copy(reply: str, questions: list[str] | None = None) -> DiscussCopy:
     return DiscussCopy(reply=reply, questions=questions or [])
 
 
-def test_opening_needs_three_to_five_questions() -> None:
+def test_opening_needs_exactly_three_questions() -> None:
     assert shape_problems(copy("Hi.", OPENING_QUESTIONS), mode="opening") == []
-    assert "2 questions" in shape_problems(copy("Hi.", OPENING_QUESTIONS[:2]), mode="opening")[0]
+    two = shape_problems(copy("Hi.", OPENING_QUESTIONS[:2]), mode="opening")
+    assert two == ["2 questions; an opening needs exactly 3"]
+    four = OPENING_QUESTIONS + OPENING_QUESTIONS[:1]
+    assert "4 questions" in shape_problems(copy("Hi.", four), mode="opening")[0]
     six = OPENING_QUESTIONS * 2
-    assert "6 questions" in shape_problems(copy("Hi.", six), mode="opening")[0]
     assert shape_problems(copy("Hi."), mode="follow_up") == []
     assert shape_problems(copy("Hi.", six), mode="follow_up")
 
@@ -45,20 +51,60 @@ def test_check_in_needs_two_or_three_questions() -> None:
     assert "4 questions" in shape_problems(copy("Hi.", four), mode="check_in")[0]
 
 
-def test_follow_up_allows_up_to_five_questions() -> None:
-    assert shape_problems(copy("Hi.", (OPENING_QUESTIONS * 2)[:5]), mode="follow_up") == []
-    assert "6 questions" in shape_problems(copy("Hi.", OPENING_QUESTIONS * 2), mode="follow_up")[0]
+def test_follow_up_allows_up_to_three_questions() -> None:
+    assert shape_problems(copy("Hi.", OPENING_QUESTIONS), mode="follow_up") == []
+    four = OPENING_QUESTIONS + OPENING_QUESTIONS[:1]
+    assert "4 questions" in shape_problems(copy("Hi.", four), mode="follow_up")[0]
 
 
-def test_opening_reply_stays_short() -> None:
-    short = "You're about halfway, so I'll keep to what you've read. Want to dig in?"
+def test_opening_is_exactly_one_sentence_of_at_most_25_words() -> None:
+    short = "You're about halfway, so I'll keep to what you've read."
     assert shape_problems(copy(short, OPENING_QUESTIONS), mode="opening") == []
-    long = "word " * 46
-    problems = shape_problems(copy(long, OPENING_QUESTIONS), mode="opening")
-    assert problems and "opening reply is 46 words" in problems[0]
-    # 46 words is fine outside an opening (only the 150-word stop applies)
-    assert shape_problems(copy(long, OPENING_QUESTIONS[:2]), mode="check_in") == []
-    assert shape_problems(copy("word " * 45, OPENING_QUESTIONS), mode="opening") == []
+    two = "You're about halfway, so I'll keep to what you've read. Want to dig in?"
+    problems = shape_problems(copy(two, OPENING_QUESTIONS), mode="opening")
+    assert problems == [
+        "the opening reply is 2 sentences; write exactly one sentence that names how far you "
+        "can go in plain words, and put the rest in the questions"
+    ]
+    assert shape_problems(copy("word " * 25 + ".", OPENING_QUESTIONS), mode="opening") == []
+    long = shape_problems(copy("word " * 26 + ".", OPENING_QUESTIONS), mode="opening")
+    assert long == ["the opening reply is 26 words; keep its one sentence to 25 words at most"]
+
+
+def test_check_in_is_one_sentence_too() -> None:
+    one = "You've read on since we last talked: you're about halfway now."
+    assert shape_problems(copy(one, OPENING_QUESTIONS[:2]), mode="check_in") == []
+    two = one + " Lovely."
+    assert (
+        "check-in reply is 2 sentences"
+        in shape_problems(copy(two, OPENING_QUESTIONS), "check_in")[0]
+    )
+
+
+def test_the_title_and_author_count_toward_no_limit() -> None:
+    title = "Mr. Penumbra's 24-Hour Bookstore: A Novel. Volume One Of Many Long Words Here"
+    names = [title, "N. K. Jemisin"]
+    reply = f"You haven't started {title} by N. K. Jemisin yet, so I'll keep this spoiler-free."
+    assert shape_problems(copy(reply, OPENING_QUESTIONS), "opening", names) == []
+    question = f"What drew you to {title}, and to N. K. Jemisin's other books?"
+    assert shape_problems(copy("Hi.", [question] * 3), "opening", names) == []
+
+
+def test_sentences_ignore_initials_and_abbreviations() -> None:
+    assert sentence_count("Dr. Who met J. R. R. Tolkien, e.g. at tea.") == 1
+    assert sentence_count("One. Two! Three?") == 3
+    assert sentence_count("") == 0
+
+
+def test_follow_up_stays_under_60_words_and_questions_under_20() -> None:
+    assert shape_problems(copy("word " * 60), mode="follow_up") == []
+    assert shape_problems(copy("word " * 61), mode="follow_up") == [
+        "the reply is 61 words; keep it to 60 at most"
+    ]
+    long_q = "What " + "word " * 20 + "?"
+    assert "at most 20 words" in shape_problems(copy("Hi.", [long_q]), mode="follow_up")[0]
+    ok_q = "What " + "word " * 18 + "now?"
+    assert shape_problems(copy("Hi.", [ok_q]), mode="follow_up") == []
 
 
 def test_reply_length_and_question_form() -> None:
@@ -136,3 +182,74 @@ def test_progress_as_a_percentage_is_sent_back() -> None:
     assert voice_problems(["Since you're at 0%, the story is all ahead of you."])
     assert voice_problems(["You're 42 percent in."])
     assert not voice_problems(["You haven't started yet, so the story is all ahead of you."])
+
+
+# --- Attribution: never claim the reader said or felt something they didn't (Dec 29) -----
+
+CASTE = (
+    "Since you enjoyed thinking about how the caste system shaped who characters could "
+    "become, watch how Darrow plays it."
+)
+ORPHAN_X = "Your recent Orphan X read focused on a strained friendship, so this may land."
+READER = [
+    "The first chapter dragged a little for me.",
+    "Orphan X was a fun thriller, lots of action.",
+]
+
+
+def test_the_live_invented_attributions_fail() -> None:
+    caste = attribution_problems([CASTE], READER)
+    assert len(caste) == 1 and "you enjoyed thinking about how the caste system" in caste[0]
+    assert "they never said that" in caste[0]
+    orphan = attribution_problems([ORPHAN_X], READER)
+    assert len(orphan) == 1 and "a strained friendship" in orphan[0]
+
+
+def test_grounded_attributions_pass() -> None:
+    reader = ["I loved how the caste system boxes everyone in from birth."]
+    said = "You said the caste system boxes everyone in, and that sharpens here."
+    assert attribution_problems([said], reader) == []
+    assert attribution_problems(["As you noted, the first chapter dragged."], READER) == []
+    reader2 = ["Orphan X was really about a strained friendship between two men."]
+    assert attribution_problems([ORPHAN_X], reader2) == []
+    # Stems meet: "strain" / "strained", "shaped" / "shape"
+    assert attribution_problems(["You felt the pacing strained."], ["The pacing strains."]) == []
+
+
+def test_suggestions_and_questions_are_not_claims() -> None:
+    texts = [
+        "You might find the caste system interesting.",
+        "If you enjoyed Piranesi, the mood here may suit you.",
+        "Is it what you thought it would be?",
+        "Have you found a favourite character yet?",
+        "What did you think of the opening?",
+    ]
+    assert attribution_problems(texts, []) == []
+
+
+def test_only_the_readers_own_words_ground_a_claim() -> None:
+    # The agent said it earlier, the reader never did: callers pass reader messages only.
+    assert attribution_problems(["You mentioned the caste system feels cruel."], [])
+    assert attribution_problems(["As you said, the caste system feels cruel."], ["It's cruel."])
+
+
+def test_a_claim_with_no_content_words_passes() -> None:
+    assert attribution_problems(["As you said, it's a lot."], []) == []
+
+
+def test_the_overlap_threshold() -> None:
+    assert [required_overlap(n) for n in range(1, 8)] == [1, 1, 2, 2, 3, 3, 3]
+    assert content_stems("The strained friendships, shaped by caste!") == {
+        "strain",
+        "friendship",
+        "shap",
+        "cast",
+    }
+
+
+def test_answer_problems_includes_attribution() -> None:
+    answer = copy(ORPHAN_X, ["What stood out?", "Who do you trust?"])
+    problems = answer_problems(
+        answer, mode="follow_up", limit=42, grounded=False, sources=[], reader_words=READER
+    )
+    assert any("never said that" in p for p in problems)

@@ -36,7 +36,7 @@ from goodpages_agent.domain.discuss import (
     stage,
     tidy,
 )
-from goodpages_agent.domain.discuss_check import answer_problems
+from goodpages_agent.domain.discuss_check import answer_problems, title_names
 from goodpages_agent.domain.discuss_prompt import (
     KNOWLEDGE_SYSTEM,
     SYSTEM_PROMPT,
@@ -94,6 +94,16 @@ def check_sources(ctx: DiscussContext) -> list[str | None]:
     ]
 
 
+def reader_words(ctx: DiscussContext) -> list[str | None]:
+    """Everything the reader wrote: this book's discussion, the new message and their
+    messages in other discussions (never the agent's), for the attribution check."""
+    return [
+        ctx.message,
+        *(m.text for m in ctx.history if m.role == "reader"),
+        *(m.text for d in ctx.others for m in d.messages if m.role == "reader"),
+    ]
+
+
 def run_note(ctx: DiscussContext, knowledge: str, response: DiscussResponse, outcome: str) -> str:
     """The run's closing message: the limit, the mode, the checks and the answer, so
     raven-1 can judge spoilers and invented plot from the thread alone."""
@@ -142,11 +152,21 @@ async def discuss(
         book=book, limit=limit, grounded=grounded, message=message, history=history, others=others
     )
     sources = check_sources(ctx)
+    reader_said = reader_words(ctx)
+    names = [*title_names(book.title), book.author]
 
     def problems_of(copy: DiscussCopy | None) -> list[str]:
         if copy is None:
             return ["you gave no answer"]
-        return answer_problems(copy, mode=ctx.mode, limit=limit, grounded=grounded, sources=sources)
+        return answer_problems(
+            copy,
+            mode=ctx.mode,
+            limit=limit,
+            grounded=grounded,
+            sources=sources,
+            reader_words=reader_said,
+            names=names,
+        )
 
     copy = await _call(write, build_prompt(ctx))
     problems = problems_of(copy)

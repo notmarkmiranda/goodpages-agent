@@ -67,7 +67,7 @@ class FakeWriter:
         retry = prompt.startswith("Your last answer broke the rules")
         if "Task: check in" in prompt:
             return DiscussCopy(
-                reply="You've read on since we last talked. Where are you with it now?",
+                reply="You've read on since we last talked, so let's pick up where you are now.",
                 questions=["What has stood out since then?", "What are you wondering about now?"],
             )
         if not opening:
@@ -77,11 +77,11 @@ class FakeWriter:
             "Which moment would you bring to a book club?",
             "What are you hoping to get out of it?",
         ]
-        reply = "Happy to talk about it. Where would you like to start?"
+        reply = "Happy to talk about it, keeping to where you are."
         label = "recent discussions of other books\n```json\n"
         if label in prompt:
             others = json.loads(prompt.split(label, 1)[1].split("\n```", 1)[0])
-            reply = f"Happy to talk about it. Does it echo {others[0]['title']} for you?"
+            reply = f"Happy to talk about it; does it echo {others[0]['title']} for you?"
         return DiscussCopy(
             reply=reply,
             questions=questions if retry else questions[:2],

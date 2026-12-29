@@ -44,11 +44,17 @@ AGENT_VERSION = "discuss-v1"
 KNOWLEDGE_CUTOFF_YEAR = 2025
 
 MAX_MESSAGE_CHARS = 2000  # the reader's message (OWASP: unbounded input)
-MIN_OPENING_QUESTIONS, MAX_OPENING_QUESTIONS = 3, 5
+# Shorter replies (Mark, Dec 29): an opening is exactly one sentence (at most
+# MAX_INTRO_WORDS words, the book's title not counted) naming how far it can go,
+# then exactly three questions; a check-in is one sentence and 2 or 3 questions;
+# a follow-up is at most MAX_FOLLOW_UP_WORDS words. Every question at most
+# MAX_QUESTION_WORDS words.
+MIN_OPENING_QUESTIONS, MAX_OPENING_QUESTIONS = 3, 3
 MIN_CHECK_IN_QUESTIONS, MAX_CHECK_IN_QUESTIONS = 2, 3
-MAX_QUESTIONS = 5
-OPENING_WORDS = 40  # what the prompt asks for in an opening reply
-MAX_OPENING_WORDS = 45  # the check's hard stop
+MAX_QUESTIONS = 3  # a follow-up, only when the reader asks for questions
+MAX_INTRO_WORDS = 25  # the opening or check-in sentence
+MAX_FOLLOW_UP_WORDS = 60
+MAX_QUESTION_WORDS = 20
 
 Stage = Literal["not_started", "reading", "finished"]
 Mode = Literal["opening", "check_in", "follow_up"]
@@ -182,7 +188,7 @@ def check_in_sentence(book: LibraryBookDetails, previous: int | None, limit: int
     title = short_title(book)
     match stage(limit):
         case "not_started":
-            return f"Good to see you back. You haven't started {title} yet, so still no spoilers."
+            return f"Good to see you back: you haven't started {title} yet, so still no spoilers."
         case "finished":
             return f"You've finished {title} since we last talked, so the whole book is open now."
     if previous == 0:
@@ -218,11 +224,14 @@ def is_grounded(knowledge: BookKnowledge, first_publish_year: int | None) -> boo
 class DiscussCopy(BaseModel):
     """Your book club reply."""
 
-    reply: str = Field(description="Your reply to the reader, plain text, under 120 words.")
+    reply: str = Field(
+        description="Your reply to the reader, plain text: one sentence when opening or "
+        f"checking in, at most {MAX_FOLLOW_UP_WORDS} words otherwise."
+    )
     questions: list[str] = Field(
         default_factory=list,
-        description="Book club questions: 3 to 5 when opening, 2 or 3 when checking in; "
-        "otherwise usually empty.",
+        description="Book club questions, each one sentence under 20 words: exactly 3 when "
+        "opening, 2 or 3 when checking in; otherwise usually empty.",
     )
 
 
@@ -246,9 +255,15 @@ def _subjects(book: LibraryBookDetails) -> list[str]:
     return seen[:2]
 
 
+_SPARE_QUESTIONS = [
+    "What kind of mood are you in for this one?",
+    "What would make this a good read for you?",
+]
+
+
 def fallback_questions(book: LibraryBookDetails, limit: int, mode: Mode = "opening") -> list[str]:
-    """Generic, spoiler-free questions for the reader's progress: 3 or 4, or 2 or 3
-    for a check-in."""
+    """Generic, spoiler-free questions for the reader's progress: 3, or 2 or 3 for a
+    check-in."""
     subjects = _subjects(book)
     title = short_title(book)
     match stage(limit):
@@ -275,6 +290,7 @@ def fallback_questions(book: LibraryBookDetails, limit: int, mode: Mode = "openi
                 "Did it change how you think about anything?",
                 "Who would you hand this book to next, and why?",
             ]
+    questions += [q for q in _SPARE_QUESTIONS if q not in questions]  # never fewer than 3
     if mode == "check_in":
         if stage(limit) == "reading":
             questions[0] = "What has stood out to you since we last talked?"
@@ -285,15 +301,13 @@ def fallback_questions(book: LibraryBookDetails, limit: int, mode: Mode = "openi
 def fallback_reply(
     book: LibraryBookDetails, limit: int, mode: Mode = "opening", previous: int | None = None
 ) -> str:
-    """The code-built reply; an opening stays short (the limit and an invitation)."""
+    """The code-built reply: one sentence for an opening (the limit) or a check-in
+    (the move); a follow-up adds one short line before the questions."""
     if mode == "opening":
-        return f"{limit_sentence(book, limit)} Where shall we start?"
+        return limit_sentence(book, limit)
     if mode == "check_in":
-        return f"{check_in_sentence(book, previous, limit)} A few fresh questions:"
-    return (
-        f"Let me come at that another way. {limit_sentence(book, limit)} "
-        "Here are a few questions we could pick up instead:"
-    )
+        return check_in_sentence(book, previous, limit)
+    return f"Let me come at that another way. {limit_sentence(book, limit)}"
 
 
 # --- Discuss isn't available ------------------------------------------------------------

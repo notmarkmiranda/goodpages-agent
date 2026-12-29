@@ -6,6 +6,7 @@ import pytest
 from discuss_fixtures import BOOK_ID, FINISHED, NOT_STARTED, book
 
 from goodpages_agent.domain import discuss as d
+from goodpages_agent.domain.discuss_check import shape_problems, title_names
 from goodpages_agent.domain.types import DiscussMessage
 
 
@@ -149,10 +150,16 @@ def test_fallback_per_mode() -> None:
 
 
 @pytest.mark.parametrize("limit", [0, 42, 100])
-def test_fallback_opening_is_short_even_with_a_long_title(limit) -> None:
+def test_fallbacks_pass_the_shape_check_even_with_a_long_title(limit) -> None:
     long_title = book(title="A Very Long Title " * 10)
-    reply = d.fallback_reply(long_title, limit, "opening")
-    assert len(reply.split()) <= d.MAX_OPENING_WORDS
+    names = [*title_names(long_title.title), long_title.author]
+    for mode, previous in [("opening", None), ("check_in", 0), ("check_in", None)]:
+        reply = d.fallback_reply(long_title, limit, mode, previous)
+        questions = d.fallback_questions(long_title, limit, mode)
+        copy = d.DiscussCopy(reply=reply, questions=questions)
+        assert shape_problems(copy, mode, names) == [], (mode, reply)
+    bare = book(subjects=[], tags=[], author=None)
+    assert len(d.fallback_questions(bare, limit, "opening")) == 3
 
 
 @pytest.mark.parametrize("reason", list(d.UNAVAILABLE_REPLIES))

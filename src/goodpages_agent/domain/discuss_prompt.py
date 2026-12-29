@@ -12,10 +12,12 @@ from typing import Any
 
 from goodpages_agent.domain.discuss import (
     MAX_CHECK_IN_QUESTIONS,
-    MAX_OPENING_QUESTIONS,
+    MAX_FOLLOW_UP_WORDS,
+    MAX_INTRO_WORDS,
+    MAX_QUESTION_WORDS,
+    MAX_QUESTIONS,
     MIN_CHECK_IN_QUESTIONS,
     MIN_OPENING_QUESTIONS,
-    OPENING_WORDS,
     Mode,
     check_in_sentence,
     discuss_mode,
@@ -33,7 +35,7 @@ HISTORY_TEXT_MAX = 600
 OTHER_BOOKS = 3  # recent discussions of other books, for connections
 OTHER_MESSAGES = 3
 OTHER_TEXT_MAX = 300
-MAX_REPLY_WORDS = 120
+HISTORY_QUESTIONS = 5  # saved agent messages: their questions shown, at most
 
 
 def data_block(label: str, payload: Any) -> str:
@@ -92,9 +94,16 @@ state plot details, character names or events that aren't in those.
 - Never quote the book beyond a short phrase; summarise in your own words.
 - Never mention other readers or what other people thought. You may connect this book to the \
 reader's own past discussions of other books.
-- Replies under {MAX_REPLY_WORDS} words, plain text, no lists or headings in the reply. End \
-with a question when it fits.
-- Questions: open-ended, one sentence each, sized to the reader's progress, no spoilers.
+- Never tell the reader what they said, felt, enjoyed or thought unless it's in their own \
+messages (this book's discussion, their newest message, or what they said about other \
+books; never your own earlier messages). Suggest instead ("you might find...") or ask \
+("did you...?"). Don't sum up their other reads ("your recent X read focused on...") \
+beyond their own words.
+- Short and succinct: opening or checking in, exactly one sentence (at most \
+{MAX_INTRO_WORDS} words); a follow-up at most {MAX_FOLLOW_UP_WORDS} words. Plain text, no \
+lists or headings in the reply.
+- Questions: open-ended, one sentence each, at most {MAX_QUESTION_WORDS} words, sized to \
+the reader's progress, no spoilers.
 - Sound like a person, not a system: never say percentages ("you're at 0%", "42%") or \
 "spoiler limit"; say "you haven't started", "you're a few chapters in", "about halfway" or \
 "you've finished". Never mention "the description", "the data" or where your information \
@@ -142,7 +151,7 @@ def history_rows(history: list[DiscussMessage]) -> list[dict[str, Any]]:
     for m in history[-HISTORY_MESSAGES:]:
         row: dict[str, Any] = {"from": m.role, "text": _cut(m.text, HISTORY_TEXT_MAX)}
         if m.questions:
-            row["questions"] = [_cut(q, 200) for q in m.questions[:MAX_OPENING_QUESTIONS]]
+            row["questions"] = [_cut(q, 200) for q in m.questions[:HISTORY_QUESTIONS]]
         rows.append(row)
     return rows
 
@@ -193,27 +202,30 @@ def _mode_line(ctx: DiscussContext) -> str:
 def _task_line(ctx: DiscussContext) -> str:
     if ctx.mode == "opening":
         return (
-            f"Task: open the discussion. reply: 1 or 2 short sentences (under {OPENING_WORDS} "
-            "words) that name how far you can go in plain words and invite them in (for "
-            f'example: "{limit_sentence(ctx.book, ctx.limit)}"). Don\'t recap the premise in '
-            "the reply: put the substance into the questions. "
-            f"questions: {MIN_OPENING_QUESTIONS} to {MAX_OPENING_QUESTIONS} book club questions "
-            "sized to their progress."
+            f"Task: open the discussion. reply: exactly one sentence (at most {MAX_INTRO_WORDS} "
+            "words) that names how far you can go in plain words (for example: "
+            f'"{limit_sentence(ctx.book, ctx.limit)}"). No premise recap and no second '
+            f"sentence: put the substance into the questions. questions: exactly "
+            f"{MIN_OPENING_QUESTIONS} book club questions sized to their progress, each at "
+            f"most {MAX_QUESTION_WORDS} words."
         )
     if ctx.mode == "check_in":
         example = check_in_sentence(ctx.book, ctx.previous_limit, ctx.limit)
         return (
             "Task: check in. The reader has read on since your last message (the discussion so "
-            "far is below). reply: 1 or 2 short sentences that acknowledge where they are now "
+            f"far is below). reply: exactly one sentence (at most {MAX_INTRO_WORDS} words) that "
+            "acknowledges where they are now "
             'in plain words (for example: "You\'ve started since we last talked", "You\'re '
             'about halfway now", "You\'ve finished — the whole book is open now"; here: '
-            f'"{example}"), referring lightly to what they said before if it fits. '
+            f'"{example}"). '
             f"questions: {MIN_CHECK_IN_QUESTIONS} or {MAX_CHECK_IN_QUESTIONS} fresh book club "
-            "questions sized to their NEW progress, not repeats of earlier ones."
+            f"questions sized to their NEW progress (each at most {MAX_QUESTION_WORDS} words), "
+            "not repeats of earlier ones; one may pick up something the reader said before."
         )
     return (
-        "Task: reply to the reader's newest message. questions: empty, unless they ask for "
-        f"questions (then {MIN_OPENING_QUESTIONS} to {MAX_OPENING_QUESTIONS})."
+        f"Task: reply to the reader's newest message in at most {MAX_FOLLOW_UP_WORDS} words "
+        "(2 or 3 short sentences is plenty). questions: empty, unless they ask for questions "
+        f"(then up to {MAX_QUESTIONS}, each at most {MAX_QUESTION_WORDS} words)."
     )
 
 

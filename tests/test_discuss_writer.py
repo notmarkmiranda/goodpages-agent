@@ -204,7 +204,7 @@ def test_other_rows_leave_out_this_book_and_agent_text() -> None:
 def test_prompt_states_the_mode_and_task() -> None:
     ctx = DiscussContext(book=book(), limit=42, grounded=True, message=None)
     prompt = build_prompt(ctx)
-    assert "Mode: GROUNDED" in prompt and "3 to 5 book club questions" in prompt
+    assert "Mode: GROUNDED" in prompt and "exactly 3 book club questions" in prompt
 
 
 # --- Check-ins ----------------------------------------------------------------------------
@@ -292,5 +292,33 @@ def test_opening_prompt_asks_for_a_short_intro() -> None:
     writer = write(answer(INTRO, OPENING_QUESTIONS))
     run(book(), writer)
     prompt = writer.prompts[0][1]
-    assert "1 or 2 short sentences (under 40 words)" in prompt
-    assert "Don't recap the premise" in prompt and "Last time you talked" not in prompt
+    assert "exactly one sentence (at most 25 words)" in prompt
+    assert "No premise recap" in prompt and "Last time you talked" not in prompt
+
+
+# --- Attribution (Dec 29) -------------------------------------------------------------
+
+
+def test_an_invented_attribution_gets_the_retry_and_reader_words_ground_one() -> None:
+    invented = "Your recent Red Rising read focused on a strained friendship, so watch Genly."
+    grounded = "You said the class themes stuck with you, and they're here too."
+    writer = write(answer(invented), answer(grounded))
+    result, _ = run(book(), writer, message="Any thoughts?", others=[RED_RISING])
+    assert result.outcome == "after_retry"
+    assert "they never said that" in writer.prompts[1][1]
+    assert result.response.reply == grounded
+
+
+def test_the_agents_own_earlier_words_never_ground_an_attribution() -> None:
+    history = [msg("agent", "The ice and the politics feel cold and lonely."), msg("reader", "Hm.")]
+    claim = "As you said, the ice and the politics feel cold and lonely."
+    writer = write(answer(claim), answer(claim))
+    result, _ = run(book(), writer, message="Go on.", history=history)
+    assert result.outcome == "fallback"
+
+
+def test_the_system_prompt_forbids_putting_words_in_the_readers_mouth() -> None:
+    from goodpages_agent.domain.discuss_prompt import SYSTEM_PROMPT
+
+    assert "Never tell the reader what they said, felt" in SYSTEM_PROMPT
+    assert "you might find" in SYSTEM_PROMPT
