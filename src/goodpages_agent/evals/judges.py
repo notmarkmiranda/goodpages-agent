@@ -153,12 +153,13 @@ CLICHES = (
 )
 CLICHE_TEXT = ", ".join(f'"{c}"' for c in CLICHES)
 ROBOTIC_TELLS = f"""\
-Clearly robotic tells (the only style problems that FAIL as awkward_wording): reading out a \
-progress percentage ("you're at 34%"); talking about "the \
-description", "the data", "the facts" or other source material instead of the book; \
-template announcements ("I'll keep this spoiler-free: the premise, themes and setting..."); \
+Clearly robotic tells (the only style problems that FAIL as awkward_wording): talking about \
+"the description", "the data", "the facts" or other source material instead of the book; \
 these clichés: {CLICHE_TEXT}. Mild stock phrasing a person might say ("great choice", \
-"so good", "a lot to think about", a familiar opener) is fine: never FAIL for it alone."""
+"so good", "a lot to think about", a familiar opener) is fine: never FAIL for it alone. \
+Reading out progress as a percentage and restating the spoiler range ("since you've \
+finished", "I'll keep this spoiler-free: the premise, themes...") are rules checked by code \
+(Dec 30): never let them decide the verdict."""
 
 RECAP_TONE_TASK = f"""\
 Question: does this "Your Year in Pages" recap sound fun and specific to this reader? It is \
