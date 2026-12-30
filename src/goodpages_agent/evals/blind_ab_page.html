@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blind A/B: which picks would you want?</title>
+<style>
+body{margin:0;font:16px/1.5 system-ui,sans-serif;background:#f6f5fb;color:#211659}
+header{position:sticky;top:0;background:#211659;color:#fff;padding:14px 24px;display:flex;gap:16px;align-items:center;flex-wrap:wrap;z-index:2}
+header h1{font-size:18px;margin:0;flex:1}
+button{font:inherit;cursor:pointer;border-radius:999px;border:1px solid #c9c2e6;background:#fff;color:#211659;padding:6px 14px}
+button.on{background:#8760f6;border-color:#8760f6;color:#fff}
+header button{background:#fff}
+main{max-width:1200px;margin:0 auto;padding:24px}
+.case{background:#fff;border-radius:16px;padding:20px;margin-bottom:20px;border:1px solid #e4e0f3}
+.ask{font-weight:700;font-size:18px;margin:0 0 12px}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.side{border:1px solid #e4e0f3;border-radius:12px;padding:12px}
+.side h3{margin:0 0 8px;font-size:15px;letter-spacing:.1em;color:#8760f6}
+.pick{margin:0 0 10px}
+.pick b{display:block}
+.meta{font-size:13px;color:#6f64a3}
+.none{color:#6f64a3;font-style:italic}
+.choices{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.model{font-size:13px;font-weight:700;color:#b34c00;margin-left:6px}
+#summary{background:#fff;border-radius:16px;padding:20px;margin-bottom:20px;border:2px solid #8760f6}
+.hidden{display:none}
+</style></head><body>
+<header><h1 id="title"></h1><span id="progress"></span>
+<button id="reveal">Reveal models</button><button id="download">Download results</button></header>
+<main><p>For each Ask, which set of picks would you actually want? A and B are shuffled per case.
+Choices save in this browser as you go.</p><div id="summary" class="hidden"></div><div id="cases"></div></main>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+const D = JSON.parse(document.getElementById('data').textContent);
+const KEY = D.storageKey; let choices = JSON.parse(localStorage.getItem(KEY) || '{}'); let revealed = false;
+const LABELS = {A: 'A is better', B: 'B is better', both_good: 'Both good', both_bad: 'Both bad'};
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+document.getElementById('title').textContent = D.title;
+function side(label, picks, c) {
+  const s = el('div', 'side'); const h = el('h3', null, 'SET ' + label);
+  if (revealed) h.appendChild(el('span', 'model', '(' + c.models[label] + ')'));
+  s.appendChild(h);
+  if (!picks.length) s.appendChild(el('p', 'none', 'No picks'));
+  for (const p of picks) {
+    const d = el('div', 'pick'); d.appendChild(el('b', null, p.title + (p.author ? ' by ' + p.author : '')));
+    const meta = [p.pages ? p.pages + ' pages' : null, p.fromUpNext ? 'from Up next' : null].filter(Boolean).join(' · ');
+    if (meta) d.appendChild(el('div', 'meta', meta));
+    d.appendChild(el('div', null, p.reason)); s.appendChild(d);
+  }
+  return s;
+}
+function render() {
+  const root = document.getElementById('cases'); root.replaceChildren();
+  for (const c of D.cases) {
+    const box = el('div', 'case'); box.appendChild(el('p', 'ask', c.n + '. Ask: ' + (c.ask || '(no Ask text)')));
+    const cols = el('div', 'cols'); cols.appendChild(side('A', c.A, c)); cols.appendChild(side('B', c.B, c)); box.appendChild(cols);
+    const row = el('div', 'choices');
+    for (const k of Object.keys(LABELS)) {
+      const b = el('button', choices[c.n] === k ? 'on' : '', LABELS[k]);
+      b.onclick = () => { choices[c.n] = k; localStorage.setItem(KEY, JSON.stringify(choices)); render(); };
+      row.appendChild(b);
+    }
+    box.appendChild(row); root.appendChild(box);
+  }
+  const done = D.cases.filter(c => choices[c.n]).length;
+  document.getElementById('progress').textContent = done + ' of ' + D.cases.length + ' answered';
+  if (revealed) summary();
+}
+function counts() {
+  const t = {both_good: 0, both_bad: 0, unanswered: 0};
+  for (const c of D.cases) for (const m of Object.values(c.models)) t[m] = t[m] || 0;
+  for (const c of D.cases) { const ch = choices[c.n];
+    if (ch === 'A' || ch === 'B') t[c.models[ch]] += 1; else if (ch) t[ch] += 1; else t.unanswered += 1; }
+  return t;
+}
+function summary() {
+  const s = document.getElementById('summary'); s.classList.remove('hidden'); s.replaceChildren();
+  s.appendChild(el('h2', null, 'Results')); const t = counts();
+  for (const [k, v] of Object.entries(t)) s.appendChild(el('div', null, (LABELS[k] || k + ' better') + ': ' + v));
+}
+document.getElementById('reveal').onclick = () => {
+  const left = D.cases.filter(c => !choices[c.n]).length;
+  if (left && !confirm(left + ' cases are unanswered. Reveal anyway?')) return;
+  revealed = true; render(); window.scrollTo(0, 0);
+};
+document.getElementById('download').onclick = () => {
+  const blob = new Blob([JSON.stringify({choices, counts: counts(), cases: D.cases.map(c => ({n: c.n, example: c.example, models: c.models}))}, null, 2)], {type: 'application/json'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'blind_ab_results.json'; a.click();
+};
+render();
+</script></body></html>
