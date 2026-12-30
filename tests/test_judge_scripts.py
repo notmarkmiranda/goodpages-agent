@@ -399,3 +399,24 @@ def test_replay_uses_the_live_agents_limits() -> None:
         m for m in limits if isinstance(m, ToolCallLimitMiddleware) and m.tool_name == "check_picks"
     )
     assert check.exit_behavior == "end" and check.run_limit == entry.CHECKS_PER_RUN
+
+
+def test_replay_asks_sonnet_and_opus_for_a_native_structured_answer() -> None:
+    """Dec 30: all 31 Sonnet Ask cases failed because ToolStrategy forces a tool choice
+    Sonnet 5.6 refuses; Haiku keeps ToolStrategy so its results stay comparable."""
+    from types import SimpleNamespace
+
+    from langchain.agents.structured_output import ProviderStrategy, ToolStrategy
+
+    from scripts.picks_replay import picks_response_format
+
+    assert isinstance(
+        picks_response_format(SimpleNamespace(model="claude-sonnet-5-6")), ProviderStrategy
+    )
+    assert isinstance(
+        picks_response_format(SimpleNamespace(model="claude-opus-5-6")), ProviderStrategy
+    )
+    assert isinstance(
+        picks_response_format(SimpleNamespace(model="claude-haiku-5-5")), ToolStrategy
+    )
+    assert isinstance(picks_response_format(object()), ToolStrategy)  # fakes

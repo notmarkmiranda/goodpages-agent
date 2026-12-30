@@ -176,11 +176,28 @@ def agent_limits() -> list:
     return [m for m in entry.agent.config["middleware"] if isinstance(m, kinds)]
 
 
-def build_graph(model):
-    from deepagents import create_deep_agent
-    from langchain.agents.structured_output import ToolStrategy
+# Models that refuse a forced tool choice ("tool_choice: type tool and any are not supported"),
+# found Dec 30 when every Sonnet case of the Ask comparison failed. ToolStrategy forces the
+# PicksAnswer tool; for these the replay asks for a native structured answer instead.
+NO_FORCED_TOOL_CHOICE = ("claude-sonnet-5-6", "claude-opus-5-6")
+
+
+def picks_response_format(model):
+    """ToolStrategy(PicksAnswer) as before (Haiku keeps its earlier, comparable behaviour);
+    ProviderStrategy(PicksAnswer) for models that can't be forced to call a tool."""
+    from langchain.agents.structured_output import ProviderStrategy, ToolStrategy
 
     from goodpages_agent.domain.picks_response import PicksAnswer
+
+    name = str(getattr(model, "model", None) or getattr(model, "model_name", None) or "")
+    if any(n in name for n in NO_FORCED_TOOL_CHOICE):
+        return ProviderStrategy(PicksAnswer)
+    return ToolStrategy(PicksAnswer)
+
+
+def build_graph(model):
+    from deepagents import create_deep_agent
+
     from middleware.picks import PicksMiddleware
     from tools.check_picks import check_picks
     from tools.context import AgentContext
@@ -194,7 +211,7 @@ def build_graph(model):
             PicksMiddleware(),
             *agent_limits(),
         ],
-        response_format=ToolStrategy(PicksAnswer),
+        response_format=picks_response_format(model),
         context_schema=AgentContext,
     )
 
