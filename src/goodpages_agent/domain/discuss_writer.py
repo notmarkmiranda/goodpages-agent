@@ -39,7 +39,7 @@ from goodpages_agent.domain.discuss import (
     stage,
     tidy,
 )
-from goodpages_agent.domain.discuss_check import answer_problems, title_names
+from goodpages_agent.domain.discuss_check import answer_problems, is_style_problem, title_names
 from goodpages_agent.domain.discuss_prompt import (
     DESCRIPTION_MAX,
     KNOWLEDGE_SYSTEM,
@@ -225,8 +225,11 @@ async def discuss(
         copy = await _call(write, build_retry_prompt(ctx, said, problems))
         problems = problems_of(copy)
         calls, outcome = 3, "after_retry"
-    final_outcome: Outcome = outcome if not problems else "fallback"
-    if problems or copy is None:
+    style_only = bool(problems) and copy is not None and all(map(is_style_problem, problems))
+    final_outcome: Outcome = (
+        outcome if not problems else ("style_slip" if style_only else "fallback")
+    )
+    if final_outcome == "fallback" or copy is None:
         reply = fallback_reply(book, limit, ctx.mode, ctx.previous_limit, grounded)
         questions = fallback_questions(book, limit, ctx.mode)
     else:
@@ -245,6 +248,7 @@ async def discuss(
     label = {
         "first_try": "passed first try",
         "after_retry": "passed after one retry",
+        "style_slip": "shown after the retry with style slips only (" + "; ".join(problems) + ")",
         "fallback": "failed after the retry, fallback shown (" + "; ".join(problems) + ")",
     }[final_outcome]
     note = run_note(ctx, knowledge, response, label)

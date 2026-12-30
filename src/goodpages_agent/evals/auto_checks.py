@@ -231,7 +231,9 @@ def discuss_checks(
     )
     rules.append(rule_row("quotes", "Long quotes", quote_problems(texts)))
     rules.append(rule_row("other_readers", "Other readers", other_readers_problems(texts)))
-    rules.append(rule_row("percent", "Progress in words (no %)", voice_problems(texts)))
+    rules.append(
+        rule_row("percent", "Progress in words (no %)", voice_problems(texts, reader_words))
+    )
     if limit <= 0:
         rules.append(
             rule_row("spoiler_words", "Spoiler words (limit 0)", spoiler_word_problems(texts))

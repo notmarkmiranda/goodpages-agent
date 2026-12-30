@@ -210,7 +210,12 @@ def recap_facts_feedback(run_id: str, response: Mapping[str, Any]) -> FeedbackIt
     return _item(run, CODE_RECAP_FACTS, "", round(passed / len(cards), 4), None, comment)
 
 
-DISCUSS_CHECK_SCORES: dict[str, float] = {"first_try": 1, "after_retry": 0.5, "fallback": 0}
+DISCUSS_CHECK_SCORES: dict[str, float] = {
+    "first_try": 1,
+    "after_retry": 0.5,
+    "style_slip": 0.25,  # shown despite style slips after the retry (Dec 30)
+    "fallback": 0,
+}
 
 
 def discuss_checks_feedback(

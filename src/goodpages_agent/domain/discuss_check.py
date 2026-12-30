@@ -37,7 +37,9 @@ from collections.abc import Iterable
 
 from goodpages_agent.domain.discuss import (
     MAX_CHECK_IN_QUESTIONS,
+    MAX_FOLLOW_UP_HARD,
     MAX_FOLLOW_UP_WORDS,
+    MAX_INTRO_HARD,
     MAX_INTRO_WORDS,
     MAX_OPENING_QUESTIONS,
     MAX_OPENING_SENTENCES,
@@ -148,7 +150,12 @@ def shape_problems(copy: DiscussCopy, mode: Mode, names: Iterable[str | None] = 
     if not copy.reply:
         problems.append("the reply is empty")
     elif mode == "follow_up":
-        if n > MAX_FOLLOW_UP_WORDS:
+        if n > MAX_FOLLOW_UP_HARD:
+            problems.append(
+                f"the reply is {n} words, over the hard ceiling of {MAX_FOLLOW_UP_HARD}; "
+                f"keep it to about {MAX_FOLLOW_UP_WORDS}"
+            )
+        elif n > MAX_FOLLOW_UP_WORDS:
             problems.append(f"the reply is {n} words; keep it to {MAX_FOLLOW_UP_WORDS} at most")
     elif mode == "opening":
         # Mark (Dec 29): at most three sentences is a hard rule; about MAX_OPENING_WORDS
@@ -168,7 +175,12 @@ def shape_problems(copy: DiscussCopy, mode: Mode, names: Iterable[str | None] = 
                 f"the {kind} reply is {sentences} sentences; write exactly one sentence that "
                 "names how far you can go in plain words, and put the rest in the questions"
             )
-        if n > MAX_INTRO_WORDS:
+        if n > MAX_INTRO_HARD:
+            problems.append(
+                f"the {kind} reply is {n} words, over the hard ceiling of {MAX_INTRO_HARD}; "
+                f"keep its one sentence to about {MAX_INTRO_WORDS}"
+            )
+        elif n > MAX_INTRO_WORDS:
             problems.append(
                 f"the {kind} reply is {n} words; keep its one sentence to {MAX_INTRO_WORDS} "
                 "words at most"
@@ -364,10 +376,15 @@ def attribution_problems(texts: Iterable[str], reader_words: Iterable[str | None
 _PERCENT = re.compile(r"\b\d{1,3}\s?(%|percent\b)", re.I)
 
 
-def voice_problems(texts: Iterable[str]) -> list[str]:
+def voice_problems(texts: Iterable[str], reader_words: Iterable[str | None] = ()) -> list[str]:
     """Progress said like a person ("about halfway"), never as a percentage (found live
-    Dec 28: "Since you're at 0%...")."""
-    if any(_PERCENT.search(t) for t in texts):
+    Dec 28: "Since you're at 0%..."). A percentage the reader used themselves may be echoed
+    ("the first 38%", Dec 30)."""
+    theirs = {
+        m.group(0).replace(" ", "").lower() for w in reader_words if w for m in _PERCENT.finditer(w)
+    }
+    found = [m.group(0).replace(" ", "").lower() for t in texts for m in _PERCENT.finditer(t)]
+    if any(p not in theirs for p in found):
         return [
             "says the reader's progress as a percentage; say it in words "
             '("you haven\'t started", "about halfway", "you\'ve finished")'
@@ -431,6 +448,32 @@ def source_talk_problems(texts: Iterable[str]) -> list[str]:
     ]
 
 
+# Two tiers (Mark, Dec 30). Style slips (a little long, "the description", a restated
+# range, a percentage, a question that runs long) still get the retry, but if the retry
+# slips only on style, the reader sees the model's answer, not the generic fallback.
+# Everything else is serious (spoilers, invented names, attribution, long quotes, other
+# readers, an opening over three sentences, past a hard length ceiling, the wrong number
+# of questions, no answer).
+STYLE_PREFIXES = (
+    "says the reader's progress as a percentage",
+    "restates how far you can go",
+    "talks about where the information comes from",
+)
+
+
+def is_style_problem(problem: str) -> bool:
+    p = problem.strip()
+    if "hard ceiling" in p:
+        return False
+    if p.startswith(STYLE_PREFIXES):
+        return True
+    if re.match(r"the (reply|check-in reply) is \d+ words", p):
+        return True
+    if p.startswith("question "):  # one question too long; the count stays serious
+        return True
+    return False
+
+
 def answer_problems(
     copy: DiscussCopy,
     *,
@@ -456,7 +499,7 @@ def answer_problems(
     problems += attribution_problems(texts, reader_words)
     problems += quote_problems(texts)
     problems += other_readers_problems(texts)
-    problems += voice_problems(texts)
+    problems += voice_problems(texts, reader_words)
     if mode == "follow_up":
         problems += limit_repeat_problems([same_quotes(t) or "" for t in texts])
     if mode != "opening":

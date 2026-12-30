@@ -56,7 +56,9 @@ MAX_QUESTIONS = 3  # a follow-up, only when the reader asks for questions
 MAX_INTRO_WORDS = 25  # the check-in sentence
 MIN_OPENING_SENTENCES, MAX_OPENING_SENTENCES = 2, 3
 MAX_OPENING_WORDS = 60  # guidance in the prompt, not checked
-MAX_FOLLOW_UP_WORDS = 60
+MAX_FOLLOW_UP_WORDS = 60  # soft target (Mark, Dec 30): over it is a style slip
+MAX_FOLLOW_UP_HARD = 100  # hard ceiling: over it is serious (fallback after the retry)
+MAX_INTRO_HARD = 40  # the check-in sentence's hard ceiling (MAX_INTRO_WORDS is the target)
 MAX_QUESTION_WORDS = 20
 
 Stage = Literal["not_started", "reading", "finished"]
@@ -325,8 +327,12 @@ def fallback_reply(
         return f"{limit_sentence(book, limit)}{middle} Here are a few places we could start."
     if mode == "check_in":
         return check_in_sentence(book, previous, limit)
-    # Never restates the range (Mark, Dec 29): the opening already said it.
-    return "Let me come at that another way."
+    # Never restates the range (Mark, Dec 29); acknowledges the reader and admits what it
+    # doesn't know instead of a canned dodge (Mark, Dec 30).
+    return (
+        "That's a meaningful thing to notice. I don't know this part of the book well "
+        "enough to point to specific ideas, so tell me more."
+    )
 
 
 # --- Discuss isn't available ------------------------------------------------------------
@@ -358,7 +364,7 @@ def unavailable_response(reason: Unavailable, book_id: str, trace_id: str) -> Di
 
 # --- The response ---------------------------------------------------------------------------
 
-Outcome = Literal["first_try", "after_retry", "fallback"]
+Outcome = Literal["first_try", "after_retry", "style_slip", "fallback"]
 
 
 @dataclass(frozen=True)

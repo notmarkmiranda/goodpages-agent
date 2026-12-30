@@ -340,3 +340,18 @@ def test_the_prompt_says_answer_first_and_never_invent() -> None:
 
     assert "answer it first" in SYSTEM_PROMPT
     assert "Never invent" in SYSTEM_PROMPT and "I don't know" in SYSTEM_PROMPT
+
+
+def test_a_retry_that_slips_only_on_style_is_shown() -> None:
+    """Found live (Dec 30): a good 61-word reply lost to the generic fallback."""
+    long_ok = answer("word " * 61 + ". What stayed with you?")
+    result, _ = run(book(), write(long_ok, long_ok), message="Any thoughts?")
+    assert result.outcome == "style_slip"
+    assert result.response.reply == long_ok["reply"]
+
+
+def test_past_the_hard_ceiling_still_falls_back() -> None:
+    too_long = answer("word " * 105 + ".")
+    result, _ = run(book(), write(too_long, too_long), message="Any thoughts?")
+    assert result.outcome == "fallback"
+    assert "tell me more" in result.response.reply

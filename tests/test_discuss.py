@@ -98,7 +98,7 @@ def test_fallback_skips_odd_subjects() -> None:
 
 def test_fallback_reply_opens_with_the_limit() -> None:
     assert "haven't started" in d.fallback_reply(NOT_STARTED, 0, mode="opening")
-    assert "another way" in d.fallback_reply(book(), 42, mode="follow_up")
+    assert "tell me more" in d.fallback_reply(book(), 42, mode="follow_up")
 
 
 def msg(role: str, text: str = "Hi?", limit: float | None = None) -> DiscussMessage:

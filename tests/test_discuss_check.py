@@ -314,3 +314,24 @@ def test_after_the_opening_it_never_talks_about_the_description() -> None:
     talky = DiscussCopy(reply="The description warns about outsourcing your goals. You?")
     kw = dict(limit=100, grounded=True, sources=["warns outsourcing goals"])
     assert any("comes from" in p for p in answer_problems(talky, mode="follow_up", **kw))
+
+
+def test_style_slips_and_serious_problems_are_told_apart() -> None:
+    """Mark (Dec 30): style slips show the model's answer; serious ones get the fallback."""
+    from goodpages_agent.domain.discuss_check import is_style_problem, shape_problems
+
+    soft = shape_problems(DiscussCopy(reply="word " * 61), mode="follow_up")
+    hard = shape_problems(DiscussCopy(reply="word " * 101), mode="follow_up")
+    assert soft and is_style_problem(soft[0])
+    assert hard and "hard ceiling" in hard[0] and not is_style_problem(hard[0])
+    assert is_style_problem('talks about where the information comes from ("the description")')
+    assert not is_style_problem("names not in the book's description or the reader's words: X")
+    assert not is_style_problem("the opening reply is 4 sentences; use at most 3")
+
+
+def test_a_percentage_the_reader_used_may_be_echoed() -> None:
+    """Found live (Dec 30): the reader asked about "the first 38%"."""
+    from goodpages_agent.domain.discuss_check import voice_problems
+
+    assert not voice_problems(["Within your first 38%, watch for repair."], ["the first 38% of it"])
+    assert voice_problems(["You're 42% in."], ["the first 38% of it"])
