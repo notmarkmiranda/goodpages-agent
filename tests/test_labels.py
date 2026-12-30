@@ -42,7 +42,7 @@ def test_fail_reasons_regex_accepts_only_chip_lists() -> None:
     import re
 
     pattern = re.compile(lb.FAIL_REASONS_REGEX)
-    assert pattern.search("generic") and pattern.search("generic,too_long")
+    assert pattern.search("generic") and pattern.search("generic,wrong_fact")
     assert pattern.search("wrong_fact, spoiler, other")
     assert not pattern.search("generic,meh") and not pattern.search("") and not pattern.search("x")
 
@@ -193,7 +193,7 @@ def test_label_value() -> None:
 
 
 def test_parse_fail_reasons() -> None:
-    assert lb.parse_fail_reasons("too_long, generic,nope") == ["generic", "too_long"]
+    assert lb.parse_fail_reasons("wrong_fact, generic,nope") == ["generic", "wrong_fact"]
     assert lb.parse_fail_reasons(["spoiler", "generic"]) == ["generic", "spoiler"]
     assert lb.parse_fail_reasons("") == [] and lb.parse_fail_reasons(None) == []
 
@@ -246,13 +246,13 @@ def test_agreement_by_key_and_format() -> None:
     safe = report["label_spoiler_safe"]
     assert safe.agreement == 1 and safe.kappa is None
     reasons = lb.reason_counts(
-        [(["generic", "too_long"], ["generic"]), (["generic"], []), ([], ["bad_fit"])]
+        [(["generic", "wrong_fact"], ["generic"]), (["generic"], []), ([], ["bad_fit"])]
     )
-    assert reasons.human == {"generic": 2, "too_long": 1}
+    assert reasons.human == {"generic": 2, "wrong_fact": 1}
     text = lb.format_agreement(list(report.values()), reasons)
     assert "label_pick_fit" in text and "50%" in text and "kappa" in text
     assert "disagree label_pick_fit run c: you FAIL, judge PASS (PASS: judge liked it)" in text
-    assert "you: generic 2, too_long 1" in text and "judge: generic 1, bad_fit 1" in text
+    assert "you: generic 2, wrong_fact 1" in text and "judge: generic 1, bad_fit 1" in text
     assert "spearman" not in text.lower()
     assert "label runs" in lb.format_agreement([])
     assert lb.top_reasons(lb.Counter()) == "none"

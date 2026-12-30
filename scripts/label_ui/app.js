@@ -15,7 +15,6 @@ const CHIP_WORDS = {
   spoiler: "Spoiler",
   awkward_wording: "Awkward wording",
   bad_fit: "Bad fit",
-  too_long: "Too long",
   other: "Other",
 };
 const CHIPS = Object.keys(CHIP_WORDS);
@@ -391,7 +390,7 @@ function onKey(event) {
       return;
     }
   }
-  if (/^[1-7]$/.test(event.key) && !$("fail-panel").hidden) {
+  if (/^[1-6]$/.test(event.key) && !$("fail-panel").hidden) {
     toggleChip(CHIPS[Number(event.key) - 1]);
     event.preventDefault();
     return;

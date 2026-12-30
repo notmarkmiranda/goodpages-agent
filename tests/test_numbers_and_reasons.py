@@ -171,3 +171,17 @@ def test_with_no_loved_books_yet_a_reason_says_so_or_uses_the_shelves() -> None:
         "You haven't rated anything 😀 yet, so this builds on Be Ready When the Luck Happens.",
     )
     assert anchor_problems(honest, unloved, [], []) == []
+
+
+def test_a_pick_reason_is_one_short_line() -> None:
+    """Mark (Dec 30): length is code's job; pick reasons stay at 30 words or fewer."""
+    from goodpages_agent.domain.reason_checks import MAX_REASON_WORDS, reason_problems
+
+    long = _pick("Artemis", "You gave Project Hail Mary a 😀 " + "and more " * 20)
+    assert any(
+        "words; keep it to one short line" in p
+        for p in reason_problems(long, set(), {"Project Hail Mary"})
+    )
+    short = _pick("Artemis", "You gave Project Hail Mary a 😀; same problem-solving joy.")
+    assert reason_problems(short, set(), {"Project Hail Mary"}) == []
+    assert MAX_REASON_WORDS == 30

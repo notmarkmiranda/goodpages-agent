@@ -50,7 +50,7 @@ def test_model_summary_and_table() -> None:
     fast.add(
         [
             {"key": "ok", "score": True},
-            {"key": "recap_tone", "score": 0.0, "comment": "FAIL (generic, too_long): meh"},
+            {"key": "recap_tone", "score": 0.0, "comment": "FAIL (generic, wrong_fact): meh"},
         ],
         3.0,
         None,
@@ -58,7 +58,7 @@ def test_model_summary_and_table() -> None:
     fast.add([], None, None, error=True)
     assert fast.examples == 3 and fast.errors == 1
     assert fast.average("ok") == 1.0 and fast.average("recap_tone") == 0.5
-    assert fast.fail_reasons == {"generic": 1, "too_long": 1}
+    assert fast.fail_reasons == {"generic": 1, "wrong_fact": 1}
     assert fast.average("missing") is None
     slow = c.ModelSummary("opus", cost=0.0123)
     slow.add([{"key": "ok", "score": 0}], 10.0, {"input_tokens": 50, "output_tokens": 5})
@@ -66,7 +66,7 @@ def test_model_summary_and_table() -> None:
     header, rule, first, second, blank, fast_reasons, slow_reasons = table.splitlines()
     assert header.split()[:4] == ["model", "n", "err", "ok"]
     assert "recap_tone (judge pass)" in header
-    assert blank == "" and fast_reasons == "haiku top fail reasons: generic 1, too_long 1"
+    assert blank == "" and fast_reasons == "haiku top fail reasons: generic 1, wrong_fact 1"
     assert slow_reasons == "opus top fail reasons: none"
     assert set(rule.replace(" ", "")) == {"-"}
     assert first.split()[:5] == ["haiku", "3", "1", "1.00", "50%"]

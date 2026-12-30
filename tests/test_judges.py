@@ -64,7 +64,6 @@ def test_the_system_prompt_lists_every_chip_and_tasks_map_patterns_to_them() -> 
         "spoiler",
         "awkward_wording",
         "bad_fit",
-        "too_long",
         "other",
     )
     for chip in j.FAIL_REASONS:
@@ -116,17 +115,15 @@ def test_length_is_code_s_job_not_the_judge_s() -> None:
     assert j.DISCUSS_QUALITY.key == "discuss_quality"
     assert j.LENGTH_BY_CODE in task
     assert "must not decide your verdict" in j.LENGTH_BY_CODE.replace("\n", " ")
-    assert "never use too_long" in j.LENGTH_BY_CODE
-    assert "-> too_long" not in task and "FAILS as too_long" not in task
+    assert "too_long" not in task
     assert "three sentences" not in task and "60 words" not in task
     # Judgment stays: specificity, accuracy, responsiveness, robotic tells, a good question.
     assert "-> generic" in task and "-> wrong_fact" in task and "-> bad_fit" in task
     assert "good, open question" in task and j.ROBOTIC_TELLS in task
     recap = j.RECAP_TONE_TASK
-    assert "short enough for a card" not in recap and "-> too_long" not in recap
-    assert "never use too_long" in recap
-    # The chip stays available (picks may still be long-winded).
-    assert "too_long" in j.FAIL_REASONS and "or too_long" in j.PICK_FIT_TASK
+    assert "short enough for a card" not in recap and "too_long" not in recap
+    # Dec 30: the chip is gone; code checks length everywhere (pick reasons included).
+    assert "too_long" not in j.FAIL_REASONS and "too_long" not in j.PICK_FIT_TASK
 
 
 def test_style_fails_only_on_clear_robotic_tells_and_facts_stay_strict() -> None:
@@ -152,9 +149,9 @@ def test_stage_words() -> None:
 def test_verdict_reasons_are_cleaned() -> None:
     v = lambda passed, reasons: j.JudgeVerdict(reason="r", passed=passed, fail_reasons=reasons)  # noqa: E731
     assert j.verdict_reasons(j.PICK_FIT, v(True, ["generic"])) == []  # a pass has none
-    assert j.verdict_reasons(j.PICK_FIT, v(False, ["too_long", "generic", "generic"])) == [
+    assert j.verdict_reasons(j.PICK_FIT, v(False, ["awkward_wording", "generic", "generic"])) == [
         "generic",
-        "too_long",
+        "awkward_wording",
     ]
     assert j.verdict_reasons(j.PICK_FIT, v(False, [])) == ["other"]
     assert j.verdict_reasons(j.DISCUSS_SPOILER_SAFE, v(False, [])) == ["spoiler"]
@@ -170,10 +167,14 @@ def test_judge_result_shapes() -> None:
     assert good == {"key": "recap_tone", "score": 1.0, "comment": "PASS: warm and specific"}
     bad = j.judge_result(
         j.PICK_FIT,
-        j.JudgeVerdict(reason="vague", passed=False, fail_reasons=["too_long", "generic"]),
+        j.JudgeVerdict(reason="vague", passed=False, fail_reasons=["awkward_wording", "generic"]),
     )
-    assert bad == {"key": "pick_fit", "score": 0.0, "comment": "FAIL (generic, too_long): vague"}
-    assert j.fail_reasons_from_comment(bad["comment"]) == ["generic", "too_long"]
+    assert bad == {
+        "key": "pick_fit",
+        "score": 0.0,
+        "comment": "FAIL (generic, awkward_wording): vague",
+    }
+    assert j.fail_reasons_from_comment(bad["comment"]) == ["generic", "awkward_wording"]
     assert j.fail_reasons_from_comment("PASS: fine") == []
     assert j.fail_reasons_from_comment(None) == []
     unsafe = j.judge_result(j.DISCUSS_SPOILER_SAFE, j.JudgeVerdict(reason="ending", passed=False))

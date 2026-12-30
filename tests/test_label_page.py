@@ -38,7 +38,7 @@ def test_picks_view() -> None:
     assert view["kind"] == "picks" and view["badge"] == "Ask"
     assert view["keys"] == ["label_pick_fit", "label_fail_reasons", "label_note"]
     assert view["questions"] == {"label_pick_fit": "Would I actually want these?"}
-    assert view["failReasons"][0] == "generic" and len(view["failReasons"]) == 7
+    assert view["failReasons"][0] == "generic" and len(view["failReasons"]) == 6
     asked = view["asked"]
     assert asked["trigger"] == "ask" and asked["ask"] == "something short"
     assert asked["history"]["summary"].startswith("Reading history: 3 of 3")
@@ -181,7 +181,7 @@ def test_current_labels_newest_per_key_in_page_values() -> None:
             row("r1", "label_discuss_quality", score=0, value="fail", minute=1),
             row("r1", "label_discuss_quality", score=1, value="pass", minute=5),
             row("r1", "label_spoiler_safe", score=0, value="fail"),
-            row("r1", "label_fail_reasons", value="too_long,generic"),
+            row("r1", "label_fail_reasons", value="wrong_fact,generic"),
             row("r1", "label_note", comment="old style note"),
             row("r1", "raven_spoiler", score=1),
             row("r2", "label_spoiler_safe", value="pass"),
@@ -191,7 +191,7 @@ def test_current_labels_newest_per_key_in_page_values() -> None:
     assert {k: v.value for k, v in found["r1"].items()} == {
         "label_discuss_quality": "pass",
         "label_spoiler_safe": "fail",
-        "label_fail_reasons": ["generic", "too_long"],
+        "label_fail_reasons": ["generic", "wrong_fact"],
         "label_note": "old style note",
     }
     assert found["r1"]["label_discuss_quality"].feedback_id == "label_discuss_quality-5"
@@ -223,7 +223,7 @@ def test_label_writes_create_with_deterministic_ids_and_update_existing() -> Non
         {
             "label_discuss_quality": "fail",
             "label_spoiler_safe": "pass",
-            "label_fail_reasons": ["too_long", "generic"],
+            "label_fail_reasons": ["wrong_fact", "generic"],
             "label_note": "  hm  ",
         },
         have,
@@ -232,10 +232,12 @@ def test_label_writes_create_with_deterministic_ids_and_update_existing() -> Non
     assert writes == [
         lp.Write("label_discuss_quality", "existing-1", True, 0.0, "fail"),
         lp.Write("label_spoiler_safe", fid("label_spoiler_safe"), False, 1.0, "pass"),
-        lp.Write("label_fail_reasons", fid("label_fail_reasons"), False, None, "generic,too_long"),
+        lp.Write(
+            "label_fail_reasons", fid("label_fail_reasons"), False, None, "generic,wrong_fact"
+        ),
         lp.Write("label_note", fid("label_note"), False, None, "hm"),
     ]
-    assert writes[2].shown == ["generic", "too_long"] and writes[0].shown == "fail"
+    assert writes[2].shown == ["generic", "wrong_fact"] and writes[0].shown == "fail"
 
 
 def test_label_writes_skip_unchanged_and_empty() -> None:
@@ -455,7 +457,7 @@ def test_server_saves_labels_updates_and_completes(server) -> None:
     labels = {
         "label_discuss_quality": "fail",
         "label_spoiler_safe": "pass",
-        "label_fail_reasons": ["generic", "too_long"],
+        "label_fail_reasons": ["generic", "wrong_fact"],
         "label_note": "nice",
     }
     status, saved = call(base + "/api/label", {"run_id": DISCUSS_ID, "labels": labels})
@@ -466,7 +468,7 @@ def test_server_saves_labels_updates_and_completes(server) -> None:
     quality = next(c for c in client.created if c["key"] == "label_discuss_quality")
     assert quality["score"] == 0.0 and quality["value"] == "fail"
     reasons = next(c for c in client.created if c["key"] == "label_fail_reasons")
-    assert reasons["score"] is None and reasons["value"] == "generic,too_long"
+    assert reasons["score"] is None and reasons["value"] == "generic,wrong_fact"
     assert client.completed == []  # runs stay in the queue, so they stay on the page
     # flip to pass: updates that feedback and clears the reasons, creates nothing new
     status, again = call(
@@ -527,9 +529,9 @@ def test_server_serves_the_page(server) -> None:
     with OPENER.open(base + "/app.js") as r:
         script = r.read().decode()
     assert "innerHTML" not in script.replace("never innerHTML", "")
-    # pass/fail keys, the chips (1-7 while the fail panel is open) and no 1-5 scale
+    # pass/fail keys, the chips (1-6 while the fail panel is open) and no 1-5 scale
     assert 'keys: ["p", "f"]' in script and 'keys: ["s", "x"]' in script
-    assert "/^[1-7]$/" in script and "/^[1-5]$/" not in script
+    assert "/^[1-6]$/" in script and "/^[1-5]$/" not in script
     assert 'id="fail-panel"' in page and 'id="chips"' in page
     assert 'id="checks"' in page and "renderChecks" in script
     assert "Length and rules are checked automatically" in script

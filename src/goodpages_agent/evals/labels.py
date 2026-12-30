@@ -95,8 +95,7 @@ CHIP_TEXT = (
     "generic (could be anyone's), wrong_fact (untrue, or invented plot), spoiler (past the "
     "limit), awkward_wording (clearly robotic: reads out a percentage, talks about 'the "
     "description', announces a template, an obvious cliché; mild stock phrasing is fine), "
-    "bad_fit (not for me, or ignores what I asked or said), too_long (picks only: Discuss and "
-    "recap length is checked by code), other (say what in "
+    "bad_fit (not for me, or ignores what I asked or said), other (say what in "
     "the note)"
 )
 
@@ -145,7 +144,7 @@ RUBRIC_ITEMS: list[dict[str, Any]] = [
         "feedback_key": "label_fail_reasons",
         "description": (
             f"On any fail: one or more of {CHIP_TEXT}, comma-separated (e.g. "
-            "generic,too_long). Leave empty when everything passed."
+            "generic,wrong_fact). Leave empty when everything passed. Length is checked by code."
         ),
         "regex_validator": FAIL_REASONS_REGEX,
     },
@@ -562,7 +561,7 @@ def reason_counts(runs: Iterable[tuple[list[str], list[str]]]) -> ReasonCounts:
 
 
 def top_reasons(counts: Counter[str], limit: int = len(FAIL_REASONS)) -> str:
-    """ "generic 3, too_long 1" (most common first, ties in chip order); "none" when empty."""
+    """ "generic 3, wrong_fact 1" (most common first, ties in chip order); "none" when empty."""
     order = {r: i for i, r in enumerate(FAIL_REASONS)}
     ranked = sorted(counts.items(), key=lambda kv: (-kv[1], order.get(kv[0], 99)))
     shown = [f"{r} {n}" for r, n in ranked[:limit] if n]

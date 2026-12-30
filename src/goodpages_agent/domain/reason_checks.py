@@ -30,6 +30,10 @@ def mentioned_facts(text: str, facts: Iterable[str]) -> list[str]:
     return sorted(f for f in facts if f.lower() in lower)
 
 
+# One short line (Mark, Dec 30: length is code's job, not the labeller's).
+MAX_REASON_WORDS = 30
+
+
 def reason_problems(pick: Pick, available_numbers: set[float], facts: set[str]) -> list[str]:
     """What's wrong with a pick's reason and pace note. Empty means fine.
 
@@ -43,6 +47,11 @@ def reason_problems(pick: Pick, available_numbers: set[float], facts: set[str]) 
         bad = unsupported_numbers(text, available_numbers)
         if bad:
             problems.append(f"{field} has numbers not in any tool result: {', '.join(bad)}")
+    words = len(pick.reason.split())
+    if words > MAX_REASON_WORDS:
+        problems.append(
+            f"reason is {words} words; keep it to one short line ({MAX_REASON_WORDS} at most)"
+        )
     # The pick's own title doesn't count: "Good Inside is first on your Up next" must
     # still tie it to another book or author the reader knows.
     own = {pick.title.lower(), short_title(pick.title).lower()}
