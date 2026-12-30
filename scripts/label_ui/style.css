@@ -94,3 +94,14 @@ li.mentioned { font-weight: 600; }
 .checks .check.bad { color: var(--warn); }
 .checks .check .detail { color: var(--muted); }
 .checks .check.bad .detail { color: var(--warn); }
+
+/* Loading overlay: covers the page (no clicks) until the run is ready. */
+.busy { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center;
+  justify-content: center; background: rgba(250, 247, 242, 0.85); cursor: progress; }
+.busy[hidden] { display: none; }
+.busy-box { display: flex; align-items: center; gap: 0.75rem; padding: 1rem 1.5rem;
+  border-radius: 0.75rem; background: #fff; box-shadow: 0 4px 24px rgba(0, 0, 0, 0.12);
+  font-weight: 600; }
+.spinner { width: 1.25rem; height: 1.25rem; border-radius: 50%; border: 3px solid #d9e7df;
+  border-top-color: #2f6b55; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }

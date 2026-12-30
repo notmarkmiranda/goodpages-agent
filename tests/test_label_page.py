@@ -573,3 +573,14 @@ def test_labelled_runs_the_queue_dropped_stay_on_the_page() -> None:
     store.refresh()
     assert "dropped-run" in store.order
     assert store.labels["dropped-run"]["label_pick_fit"].value == "fail"
+
+
+def test_the_page_has_a_blocking_loading_overlay() -> None:
+    """Mark (Dec 30): a clear loading state that blocks clicks until the run is ready."""
+    from pathlib import Path
+
+    ui = Path(__file__).resolve().parents[1] / "scripts" / "label_ui"
+    assert 'id="busy"' in (ui / "index.html").read_text()
+    js = (ui / "app.js").read_text()
+    assert "function setBusy" in js and "if (state.busy)" in js
+    assert ".busy {" in (ui / "style.css").read_text()

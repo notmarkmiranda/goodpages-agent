@@ -20,7 +20,7 @@ const CHIP_WORDS = {
 };
 const CHIPS = Object.keys(CHIP_WORDS);
 
-const state = { runs: [], index: 0, view: null, form: {}, saving: false, seriesSlots: {}, series: null };
+const state = { runs: [], index: 0, view: null, form: {}, saving: false, busy: false, seriesSlots: {}, series: null };
 const $ = (id) => document.getElementById(id);
 
 function el(tag, attrs, ...children) {
@@ -293,13 +293,22 @@ function setStatus(message, cls) {
   status.className = "status " + (cls || "");
 }
 
+// --- the loading overlay: blocks clicks and keys until the page is ready ---
+
+function setBusy(message) {
+  state.busy = Boolean(message);
+  $("busy").hidden = !message;
+  if (message) $("busy-text").textContent = message;
+}
+
 // --- navigation and saving ---
 
 async function load(index) {
   if (index < 0 || index >= state.runs.length) return;
   state.index = index;
   state.view = null;
-  setStatus("Loading…");
+  setStatus("");
+  setBusy("Loading run " + (index + 1) + " of " + state.runs.length + "…");
   renderHeader();
   try {
     const view = await api("/api/run/" + encodeURIComponent(state.runs[index].id));
@@ -311,6 +320,8 @@ async function load(index) {
     if (view.kind === "picks" || view.kind === "discuss") loadSeries(view.id);
   } catch (e) {
     setStatus("Couldn't load: " + e.message, "err");
+  } finally {
+    if (state.index === index) setBusy("");
   }
 }
 
@@ -334,7 +345,8 @@ async function save() {
   // Reasons only while something fails (the server clears them otherwise too).
   if (state.view.keys.includes(FAIL_KEY)) form[FAIL_KEY] = failing(state.view) ? (state.form[FAIL_KEY] || []) : [];
   state.saving = true;
-  setStatus("Saving…");
+  setStatus("");
+  setBusy("Saving…");
   try {
     const result = await api("/api/label", {
       method: "POST",
@@ -354,10 +366,13 @@ async function save() {
     setStatus("Not saved: " + e.message, "err");
   } finally {
     state.saving = false;
+    // The next run's load shows its own overlay; otherwise the page is ready again.
+    if (!state.view || state.view.id === run.id) setBusy("");
   }
 }
 
 function onKey(event) {
+  if (state.busy) { event.preventDefault(); return; }
   const inNote = document.activeElement === $("note");
   if (inNote) {
     if (event.key === "Escape") $("note").blur();
@@ -387,14 +402,16 @@ function onKey(event) {
 }
 
 async function start() {
+  setBusy("Loading the queue…");
   try {
     const data = await api("/api/runs");
     state.runs = data.runs;
     renderHeader();
-    if (!state.runs.length) { setStatus("The queue is empty."); return; }
+    if (!state.runs.length) { setBusy(""); setStatus("The queue is empty."); return; }
     const first = nextUnlabelled(state.runs.length - 1);
     await load(first >= 0 ? first : 0);
   } catch (e) {
+    setBusy("");
     $("progress").textContent = "Couldn't load the queue: " + e.message;
   }
 }
