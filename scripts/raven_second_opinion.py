@@ -197,6 +197,23 @@ def raven_queue(client) -> tuple[str | None, set[str]]:
 # --- Main -------------------------------------------------------------------------------------
 
 
+def remove_dismissed_runs(client) -> int:
+    """Take runs Sonnet dismissed (raven_confirmed false) out of goodpages-raven, using
+    the verdicts already posted (Dec 30: --remove-dismissed did nothing when no run
+    needed a new second opinion). Runs stay in LangSmith; only the queue changes."""
+    queue_id, queued = raven_queue(client)
+    if queue_id is None or not queued:
+        return 0
+    removed = 0
+    for run_id in sorted(queued):
+        found = list(client.list_feedback(run_ids=[run_id], feedback_key=["raven_confirmed"]))
+        scores = [f.score for f in found if f.score is not None]
+        if scores and max(scores) < 0.5:
+            client.delete_run_from_annotation_queue(queue_id, run_id=run_id)
+            removed += 1
+    return removed
+
+
 def run(
     client,
     call: Call | None,
@@ -213,6 +230,9 @@ def run(
     note = f" ({skipped} already have a second opinion; --redo asks again)" if skipped else ""
     print(f"{len(found)} raven-1-flagged conversations to check in the last {days} days{note}.")
     if not found:
+        if remove_dismissed and write and not dry_run:
+            removed = remove_dismissed_runs(client)
+            print(f"Removed {removed} dismissed runs from {online.RAVEN_QUEUE}.")
         return 0
     prompts = [online_judges.local_prompt(c["transcript"].text, c["scores"]) for c in found]
     for i, (c, p) in enumerate(zip(found, prompts, strict=True), 1):

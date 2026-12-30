@@ -142,9 +142,12 @@ class WritableFake:
         self.added: list[str] = []
         self.removed: list[str] = []
 
-    def list_feedback(self, feedback_key, session, min_created_at):
+    def list_feedback(self, feedback_key=None, session=None, min_created_at=None, run_ids=None):
         if feedback_key == [online.RAVEN_CONFIRMED]:
-            return iter(self.opinions)
+            ops = self.opinions
+            if run_ids is not None:
+                ops = [o for o in ops if str(o.run_id) in run_ids]
+            return iter(ops)
         return self.world.list_feedback(feedback_key, session, min_created_at)
 
     def create_feedback(self, run_id, key, **kw):
@@ -355,3 +358,16 @@ def test_hub_commit_reads_back_like_the_rule_body() -> None:
         "variable_mapping": want["variable_mapping"],
     } | hub_structured(manifest)
     assert judge_differences(stored, body) == []
+
+
+def test_remove_dismissed_works_when_nothing_needs_a_new_opinion(capsys) -> None:
+    """Dec 30: --remove-dismissed stopped early when every flagged run had a verdict."""
+    from scripts import raven_second_opinion as script
+
+    opinions = [
+        SimpleNamespace(run_id="run-old", score=0.0, key=online.RAVEN_CONFIRMED),
+        SimpleNamespace(run_id="run-kept", score=1.0, key=online.RAVEN_CONFIRMED),
+    ]
+    client = WritableFake(_fake_world(), opinions=opinions, queued={"run-old", "run-kept"})
+    assert script.remove_dismissed_runs(client) == 1
+    assert client.removed == ["run-old"]
