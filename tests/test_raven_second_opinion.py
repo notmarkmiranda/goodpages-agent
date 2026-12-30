@@ -25,7 +25,11 @@ def test_second_opinion_rule_body() -> None:
     assert body["include_extended_stats"] is True  # raven-1's scores reach the prompt
     structured = body["evaluators"][0]["structured"]
     assert structured["template_format"] == "mustache"
-    assert structured["model"]["kwargs"] == {"model": "claude-sonnet-5-6", "max_tokens": 4000}
+    assert structured["model"]["kwargs"] == {
+        "model": "claude-sonnet-5-6",
+        "max_tokens": 4000,
+        "anthropic_api_key": online_judges.ANTHROPIC_KEY_SECRET,
+    }
     assert "temperature" not in structured["model"]["kwargs"]
     schema = structured["schema"]
     assert schema["properties"]["raven_confirmed"]["type"] == "boolean"

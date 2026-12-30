@@ -89,6 +89,9 @@ SCHEMA: dict[str, Any] = {
 }
 
 
+ANTHROPIC_KEY_SECRET: dict[str, Any] = {"lc": 1, "type": "secret", "id": ["ANTHROPIC_API_KEY"]}
+
+
 def chat_model(model: str = JUDGE_MODEL) -> dict[str, Any]:
     """The judge model, serialized the way LangSmith stores a rule's model."""
     provider, name = model.split(":", 1)
@@ -98,7 +101,14 @@ def chat_model(model: str = JUDGE_MODEL) -> dict[str, Any]:
         "lc": 1,
         "type": "constructor",
         "id": ["langchain", "chat_models", "anthropic", "ChatAnthropic"],
-        "kwargs": {"model": name, "max_tokens": JUDGE_MAX_TOKENS},  # Sonnet 5.6: no temperature
+        "kwargs": {
+            "model": name,
+            "max_tokens": JUDGE_MAX_TOKENS,  # Sonnet 5.6: no temperature
+            # Dec 30: without a named key the rules failed with "No usable credentials",
+            # though the workspace has the secret. A LangChain secret reference (never the
+            # value) tells LangSmith to fill it in from the workspace's secrets.
+            "anthropic_api_key": ANTHROPIC_KEY_SECRET,
+        },
     }
 
 

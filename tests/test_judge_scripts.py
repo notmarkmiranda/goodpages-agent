@@ -345,6 +345,7 @@ def test_online_judge_rule_body() -> None:
     assert structured["model"]["kwargs"] == {
         "model": "claude-sonnet-5-6",
         "max_tokens": 4000,
+        "anthropic_api_key": online_judges.ANTHROPIC_KEY_SECRET,
     }
     with pytest.raises(ValueError):
         online_judges.chat_model("openai:gpt-x")
@@ -370,3 +371,14 @@ def test_setup_online_evals_dry_run_shows_the_judge(capsys, monkeypatch) -> None
     assert setup_online_evals.main() == 0
     out = capsys.readouterr().out
     assert online_judges.RULE_NAME in out and "feedback.code_ask_constraints.score:<1" in out
+
+
+def test_online_judge_model_names_the_workspace_key_secret_never_a_value() -> None:
+    """Dec 30: the rules failed with "No usable credentials" until the model named the key."""
+    kwargs = online_judges.chat_model()["kwargs"]
+    assert kwargs["anthropic_api_key"] == {
+        "lc": 1,
+        "type": "secret",
+        "id": ["ANTHROPIC_API_KEY"],
+    }
+    assert "temperature" not in kwargs
