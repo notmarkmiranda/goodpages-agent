@@ -19,7 +19,7 @@ const CHIP_WORDS = {
 };
 const CHIPS = Object.keys(CHIP_WORDS);
 
-const state = { runs: [], index: 0, view: null, form: {}, saving: false, busy: false, seriesSlots: {}, series: null };
+const state = { runs: [], index: 0, view: null, form: {}, saving: false, busy: false, seriesSlots: {}, series: null, tab: "labels", ravenLoading: false };
 const $ = (id) => document.getElementById(id);
 
 function el(tag, attrs, ...children) {
@@ -373,6 +373,8 @@ async function save() {
 
 function onKey(event) {
   if (state.busy) { event.preventDefault(); return; }
+  // Labelling shortcuts only on the Labels tab.
+  if (state.tab !== "labels") return;
   const inNote = document.activeElement === $("note");
   if (inNote) {
     if (event.key === "Escape") $("note").blur();
@@ -401,6 +403,90 @@ function onKey(event) {
   if (event.key === "ArrowRight") { load(state.index + 1); event.preventDefault(); }
 }
 
+// --- the raven-1 tab: what raven-1 found, read live from LangSmith on every open ---
+
+const KIND_WORDS = { picks: "Picks", discuss: "Discuss", recap: "Recap", other: "Other" };
+
+function when(iso) {
+  const d = new Date(text(iso));
+  return isNaN(d.getTime()) ? text(iso) : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+function count(n) {
+  const v = Number(n) || 0;
+  return el("span", { class: v ? "count bad" : "count ok" }, String(v));
+}
+
+function renderRaven(data) {
+  const t = data.totals || {};
+  const days = Number(data.days) || 30;
+  $("raven-headline").textContent = "raven-1 checked " + (Number(t.checked) || 0) + " conversation" + (t.checked === 1 ? "" : "s") +
+    " in the last " + days + " days: " + (Number(t.flagged) || 0) + " flagged";
+  $("raven-count").textContent = String(Number(data.questionCount) || 10);
+  const kinds = Object.entries(t.byKind || {}).map(([k, v]) =>
+    (KIND_WORDS[k] || k) + " " + (Number(v.checked) || 0) + " checked, " + (Number(v.flagged) || 0) + " flagged");
+  $("raven-status").textContent = (kinds.length ? kinds.join(" · ") + " · " : "") + (data.readAt ? "read " + when(data.readAt) : "");
+  const body = $("raven-questions");
+  body.replaceChildren();
+  for (const q of data.questions || []) {
+    body.append(el("tr", {},
+      el("td", {}, text(q.question), " ", el("span", { class: "muted" }, "(" + text(q.key) + ")")),
+      el("td", { class: "num" }, String(Number(q.checked) || 0)),
+      el("td", { class: "num" }, count(q.flagged))));
+  }
+  const box = $("raven-flagged");
+  box.replaceChildren();
+  const flagged = data.flagged || [];
+  if (!flagged.length) {
+    const n = Number(data.questionCount) || 10;
+    box.append(el("p", { class: "all-clear" }, "No flags — every conversation passed all " + n + " questions."));
+    return;
+  }
+  for (const c of flagged) {
+    const head = el("div", { class: "head" },
+      el("span", { class: "badge " + (KIND_WORDS[c.kind] || "Other") }, KIND_WORDS[c.kind] || text(c.kind)),
+      " ", when(c.when), " · ", text(c.reader));
+    if (typeof c.url === "string" && /^https?:\/\//.test(c.url)) {
+      head.append(" · ", el("a", { href: c.url, target: "_blank", rel: "noopener noreferrer" }, "Open trace"));
+    }
+    const hits = el("ul", {}, ...(c.flags || []).map((f) => el("li", {},
+      el("strong", {}, text(f.question)), " ", tag(text(f.answer) + " (" + text(f.score) + ")", "no"),
+      f.note ? el("div", { class: "muted" }, text(f.note)) : null)));
+    box.append(el("div", { class: "flagged" }, head, hits,
+      c.excerpt ? el("div", { class: "quote" }, text(c.excerpt)) : null));
+  }
+}
+
+async function loadRaven(fresh) {
+  if (state.ravenLoading) return;
+  state.ravenLoading = true;
+  const days = $("raven-days").value;
+  setBusy("Asking LangSmith what raven-1 found…");
+  try {
+    const data = await api("/api/raven?days=" + encodeURIComponent(days) + (fresh ? "&fresh=1" : ""));
+    renderRaven(data);
+  } catch (e) {
+    $("raven-status").textContent = "Couldn't read raven-1's answers: " + e.message;
+  } finally {
+    state.ravenLoading = false;
+    setBusy("");
+  }
+}
+
+function showTab(tab) {
+  if (state.busy && tab !== state.tab) return;
+  state.tab = tab;
+  const raven = tab === "raven";
+  $("labels-view").hidden = raven;
+  $("raven-view").hidden = !raven;
+  for (const node of document.querySelectorAll(".labels-only")) node.hidden = raven;
+  $("tab-labels").classList.toggle("on", !raven);
+  $("tab-raven").classList.toggle("on", raven);
+  $("tab-labels").setAttribute("aria-selected", String(!raven));
+  $("tab-raven").setAttribute("aria-selected", String(raven));
+  if (raven) loadRaven(false);
+}
+
 async function start() {
   setBusy("Loading the queue…");
   try {
@@ -419,5 +505,9 @@ async function start() {
 $("form").addEventListener("submit", (event) => { event.preventDefault(); save(); });
 $("prev").addEventListener("click", () => load(state.index - 1));
 $("next").addEventListener("click", () => load(state.index + 1));
+$("tab-labels").addEventListener("click", () => showTab("labels"));
+$("tab-raven").addEventListener("click", () => showTab("raven"));
+$("raven-refresh").addEventListener("click", () => loadRaven(true));
+$("raven-days").addEventListener("change", () => loadRaven(false));
 document.addEventListener("keydown", onKey);
 start();

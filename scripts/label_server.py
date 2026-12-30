@@ -15,6 +15,12 @@ Serves scripts/label_ui/ and a small JSON API on 127.0.0.1 only:
                           asked once per book, cached in data/series_cache.json) and
                           Open Library "series:" tags from the trace; {"books": []} on
                           any failure. --no-series: no model calls (tags only).
+    GET  /api/raven?days=30[&fresh=1]
+                          what raven-1 found (the "raven-1" tab, read live from
+                          LangSmith, evals/raven_report.py): conversations checked
+                          and flagged in the last N days (default 30, max 90), per
+                          question and the flagged ones; cached for 60 s per window,
+                          fresh=1 (the Refresh button) reads again.
     POST /api/label       {"run_id": ..., "labels": {"label_pick_fit": "fail",
                            "label_fail_reasons": ["generic"], "label_note": "..."}}
 
@@ -33,19 +39,24 @@ nothing).
 import argparse
 import asyncio
 import json
+import os
 import re
 import sys
 import threading
+import time
 import webbrowser
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
 from goodpages_agent.evals import label_page as lp  # noqa: E402
-from goodpages_agent.evals import labels, series  # noqa: E402
+from goodpages_agent.evals import labels, raven_report, series  # noqa: E402
+from goodpages_agent.evals.online import RAVEN_QUESTIONS  # noqa: E402
 
 UI = Path(__file__).resolve().parent / "label_ui"
 STATIC = {
@@ -60,6 +71,14 @@ RUN_PATH = re.compile(r"^/api/run/([0-9a-fA-F-]{36})$")
 SERIES_PATH = re.compile(r"^/api/series/([0-9a-fA-F-]{36})$")
 SERIES_CACHE = ROOT / "data" / series.CACHE_FILE  # data/ is gitignored
 SERIES_KINDS = frozenset({"picks", "discuss"})
+RAVEN_CACHE_SECONDS = 60
+RUN_BATCH = 100
+
+
+def trace_url(client, app_path: Any) -> str:
+    """A run's LangSmith page from its app_path (the LangSmith home when there's none)."""
+    host = (getattr(client, "_host_url", None) or WEB_URL).rstrip("/")
+    return f"{host}{app_path}" if isinstance(app_path, str) and app_path.startswith("/") else host
 
 
 def real_series_call() -> series.SeriesCall:
@@ -97,6 +116,10 @@ class Store:
         self.order: list[str] = []
         self.labels: dict[str, dict[str, lp.Label]] = {}
         self.extra: dict[str, dict[str, Any]] = {}  # labelled runs no longer in the queue
+        # raven-1 tab: days -> (time read, report); the production project's id.
+        self.raven_cache: dict[int, tuple[float, dict[str, Any]]] = {}
+        self.raven_lock = threading.Lock()
+        self._project_id: str | None = None
 
     # --- reading ---
 
@@ -184,10 +207,7 @@ class Store:
         return {"runs": items, "progress": lp.progress(items)}
 
     def trace_url(self, run_id: str) -> str:
-        row = self.rows[run_id]
-        path = row.get("app_path")
-        host = (getattr(self.client, "_host_url", None) or WEB_URL).rstrip("/")
-        return f"{host}{path}" if isinstance(path, str) and path.startswith("/") else host
+        return trace_url(self.client, self.rows[run_id].get("app_path"))
 
     def prompts(self, run_id: str) -> list[str]:
         trace_id = self.rows[run_id].get("trace_id") or run_id
@@ -236,6 +256,73 @@ class Store:
         texts = series.trace_texts(row.get("outputs"), prompts)
         books = asyncio.run(series.series_notes(view, texts, self.series_call(), self.series_cache))
         return {"books": books}
+
+    # --- the raven-1 tab (live from LangSmith, cached briefly) ---
+
+    def project_id(self) -> str:
+        if self._project_id is None:
+            project = self.client.read_project(project_name=labels.PRODUCTION_PROJECT)
+            self._project_id = str(project.id)
+        return self._project_id
+
+    def _raven_feedback(self, since: datetime) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        project = self.project_id()
+        for key in RAVEN_QUESTIONS:  # list_feedback pages through everything itself
+            for f in self.client.list_feedback(
+                feedback_key=[key], session=[project], min_created_at=since.isoformat()
+            ):
+                rows.append(
+                    {
+                        "run_id": str(f.run_id) if f.run_id else None,
+                        "key": f.key,
+                        "score": f.score,
+                        "comment": f.comment,
+                        "extra": f.extra,
+                        "created_at": f.created_at.isoformat() if f.created_at else "",
+                    }
+                )
+        return rows
+
+    def _raven_runs(self, run_ids: list[str]) -> list[dict[str, Any]]:
+        found: list[dict[str, Any]] = []
+        for i in range(0, len(run_ids), RUN_BATCH):
+            for r in self.client.list_runs(id=run_ids[i : i + RUN_BATCH]):
+                metadata = ((getattr(r, "extra", None) or {}).get("metadata")) or {}
+                found.append(
+                    {
+                        "id": str(r.id),
+                        "inputs": r.inputs,
+                        "outputs": r.outputs,
+                        "start_time": r.start_time.isoformat() if r.start_time else "",
+                        "reader": labels.reader_of(metadata),
+                        "app_path": getattr(r, "app_path", None),
+                    }
+                )
+        return found
+
+    def raven(self, days: int, fresh: bool = False) -> dict[str, Any]:
+        """What raven-1 found in the last ``days`` days (evals/raven_report.py)."""
+        with self.raven_lock:
+            cached = self.raven_cache.get(days)
+            if cached and not fresh and time.monotonic() - cached[0] < RAVEN_CACHE_SECONDS:
+                return cached[1]
+            since = datetime.now(UTC) - timedelta(days=days)
+            feedback = self._raven_feedback(since)
+            run_ids = sorted({r["run_id"] for r in feedback if r["run_id"]})
+            runs = self._raven_runs(run_ids) if run_ids else []
+            readers = labels.readers_from(os.environ.get(labels.READER_ENV))
+            payload = raven_report.report(
+                feedback,
+                runs,
+                readers,
+                days=days,
+                since=since.isoformat(),
+                url_for=lambda run: trace_url(self.client, run.get("app_path")),
+            )
+            payload["readAt"] = datetime.now(UTC).isoformat()
+            self.raven_cache[days] = (time.monotonic(), payload)
+            return payload
 
     # --- saving ---
 
@@ -320,13 +407,21 @@ def make_handler(store: Store):
         def do_GET(self) -> None:
             if not self._host_ok():
                 return self._json(403, {"error": "bad host"})
-            path = self.path.split("?")[0]
+            path, _, query = self.path.partition("?")
             try:
                 if path in STATIC:
                     name, ctype = STATIC[path]
                     return self._send(200, (UI / name).read_bytes(), ctype)
                 if path == "/api/runs":
                     return self._json(200, store.runs())
+                if path == "/api/raven":
+                    params = parse_qs(query)
+                    try:
+                        days = raven_report.clamp_days((params.get("days") or [None])[0])
+                    except ValueError:
+                        return self._json(400, {"error": "days must be a number"})
+                    fresh = (params.get("fresh") or [""])[0] in ("1", "true")
+                    return self._json(200, store.raven(days, fresh))
                 match = SERIES_PATH.match(path)
                 if match:
                     try:

@@ -9,16 +9,20 @@
 <body>
 <header>
   <div class="title">Good Pages labels</div>
-  <div id="progress" class="progress">Loading…</div>
-  <span id="badge" class="badge"></span>
-  <span id="position" class="muted"></span>
-  <a id="trace" class="trace" target="_blank" rel="noopener noreferrer">Open trace</a>
-  <div class="nav">
+  <nav class="tabs" role="tablist">
+    <button id="tab-labels" type="button" role="tab" class="tab on" aria-selected="true">Labels</button>
+    <button id="tab-raven" type="button" role="tab" class="tab" aria-selected="false">raven-1</button>
+  </nav>
+  <div id="progress" class="progress labels-only">Loading…</div>
+  <span id="badge" class="badge labels-only"></span>
+  <span id="position" class="muted labels-only"></span>
+  <a id="trace" class="trace labels-only" target="_blank" rel="noopener noreferrer">Open trace</a>
+  <div class="nav labels-only">
     <button id="prev" type="button" title="Previous (←)">←</button>
     <button id="next" type="button" title="Next (→)">→</button>
   </div>
 </header>
-<main>
+<main id="labels-view">
   <section class="panel" id="asked-panel">
     <h2>What the reader asked or saw</h2>
     <div id="asked"></div>
@@ -47,6 +51,35 @@
     <p class="keys muted">Keys: P pass / F fail · S spoiler-free / X spoils (Discuss) · 1–6 fail reasons (on a fail) · N note · Enter save and next unlabelled · ← → previous / next</p>
   </section>
 </main>
+<section id="raven-view" class="raven" hidden>
+  <div class="raven-top">
+    <h1 id="raven-headline">raven-1</h1>
+    <div class="raven-controls">
+      <label>Last <select id="raven-days">
+        <option value="7">7 days</option>
+        <option value="30" selected>30 days</option>
+        <option value="90">90 days</option>
+      </select></label>
+      <button id="raven-refresh" type="button">Refresh</button>
+    </div>
+  </div>
+  <p id="raven-status" class="muted" aria-live="polite"></p>
+  <div class="panel how">
+    <h2>How it works</h2>
+    <p>raven-1 reads every finished conversation, answers <span id="raven-count">10</span> yes/no questions about it, and any answer on the wrong side flags the conversation: flagged ones go automatically to the goodpages-raven annotation queue in LangSmith. This tab reads LangSmith live each time you open it (nothing is saved or published).</p>
+  </div>
+  <div class="panel">
+    <h2>Questions</h2>
+    <table class="raven-table">
+      <thead><tr><th>Question</th><th>Checked</th><th>Flagged</th></tr></thead>
+      <tbody id="raven-questions"></tbody>
+    </table>
+  </div>
+  <div class="panel">
+    <h2>Flagged conversations</h2>
+    <div id="raven-flagged"></div>
+  </div>
+</section>
 <div id="busy" class="busy" role="status" aria-live="polite">
   <div class="busy-box"><div class="spinner" aria-hidden="true"></div><div id="busy-text">Loading the queue…</div></div>
 </div>

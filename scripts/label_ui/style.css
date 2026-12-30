@@ -108,3 +108,30 @@ li.mentioned { font-weight: 600; }
 .spinner { width: 1.25rem; height: 1.25rem; border-radius: 50%; border: 3px solid #d9e7df;
   border-top-color: #2f6b55; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* Tabs: Labels | raven-1 (Dec 30). */
+.tabs { display: flex; gap: 4px; }
+.tab { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 3px 12px; cursor: pointer; }
+.tab.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+[hidden] { display: none !important; }
+
+/* The raven-1 tab. */
+.raven { max-width: 1100px; margin: 0 auto; padding: 16px 20px 40px; display: grid; gap: 16px; }
+.raven-top { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.raven-top h1 { font-size: 20px; margin: 0; flex: 1; }
+.raven-controls { display: flex; gap: 8px; align-items: center; }
+.raven-controls select, .raven-controls button { font: inherit; padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; cursor: pointer; }
+#raven-status { margin: -8px 0 0; }
+.how p { margin: 0; }
+.raven-table { width: 100%; border-collapse: collapse; }
+.raven-table th { text-align: left; font-size: 13px; color: var(--muted); font-weight: 600; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.raven-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.raven-table .num, .raven-table th:not(:first-child) { text-align: right; width: 90px; font-variant-numeric: tabular-nums; }
+.count { font-weight: 700; }
+.count.ok { color: var(--ok); }
+.count.bad { color: var(--warn); }
+.flagged { border-top: 1px solid var(--line); padding: 10px 0; }
+.flagged:first-child { border-top: 0; padding-top: 0; }
+.flagged .head { font-weight: 600; }
+.flagged a { color: var(--accent); }
+.all-clear { color: var(--ok); font-weight: 600; margin: 0; }
