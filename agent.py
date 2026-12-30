@@ -44,7 +44,12 @@ agent = define_deep_agent(
         ModelCallLimitMiddleware(run_limit=MODEL_CALLS_PER_RUN, exit_behavior="end"),
         ToolCallLimitMiddleware(run_limit=TOOL_CALLS_PER_RUN),
         ToolCallLimitMiddleware(tool_name="search_books", run_limit=SEARCHES_PER_RUN),
-        ToolCallLimitMiddleware(tool_name="check_picks", run_limit=CHECKS_PER_RUN),
+        # Found by raven-1's second opinion (Dec 30): the model kept calling check_picks after
+        # its third check (each refused). "end" finishes the run instead; PicksMiddleware
+        # still builds the set from the last check.
+        ToolCallLimitMiddleware(
+            tool_name="check_picks", run_limit=CHECKS_PER_RUN, exit_behavior="end"
+        ),
     ],
     response_format=PicksAnswer,
     context_schema=AgentContext,

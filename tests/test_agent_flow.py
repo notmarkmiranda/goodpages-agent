@@ -346,3 +346,37 @@ def test_progress_is_a_no_op_outside_a_stream(server) -> None:
     )
     out = invoke(agent, json.dumps({"kind": "picks", "trigger": "weekly", "outcomes": []}))
     assert out["structured_response"]["picks"] == []
+
+
+def test_a_fourth_check_ends_the_run_with_the_last_checked_set(server) -> None:
+    """raven-1's second opinion (Dec 30): the model kept calling check_picks after its third
+    check. The check limit now ends the run; the set comes from the last real check."""
+    from langchain.agents.middleware import ToolCallLimitMiddleware
+
+    import agent as entry
+
+    limit = next(
+        m
+        for m in entry.agent.config["middleware"]
+        if isinstance(m, ToolCallLimitMiddleware) and m.tool_name == "check_picks"
+    )
+    assert limit.run_limit == entry.CHECKS_PER_RUN and limit.exit_behavior == "end"
+    agent = create_deep_agent(
+        model=ScriptedModel(
+            messages=iter(
+                [call("check_picks", {"picks": DRAFTS}, f"c{i}") for i in range(1, 6)]
+                + [call("PicksAnswer", {"message": None}, "done")]
+            )
+        ),
+        tools=[*READING_TOOLS, check_picks],
+        middleware=[PicksMiddleware(), limit],
+        response_format=ToolStrategy(PicksAnswer),
+        context_schema=AgentContext,
+    )
+    out = invoke(agent, ask("x"))
+    checks = [m for m in out["messages"] if getattr(m, "name", None) == "check_picks"]
+    assert len(checks) <= entry.CHECKS_PER_RUN + 1  # nothing after the limit
+    assert [p["title"] for p in out["structured_response"]["picks"]][:2] == [
+        "The Night Circus",
+        "A Memory Called Empire",
+    ]

@@ -58,8 +58,13 @@ from middleware.picks import current_trace_id
 from tools.goodpages import with_goodpages
 from tools.run_request import latest_human_text
 
-DISCUSS_MODEL = "anthropic:claude-haiku-5-5"
-DISCUSS_MAX_TOKENS = 800
+# Mark (Dec 30): Discuss moves to Sonnet 5.6 on the model comparison (good book club
+# reply 96% vs Haiku's 58% on goodpages-discuss, ~$0.008 a reply). Sonnet 5.6 takes no
+# temperature and no thinking switch, thinks before answering (so room for that) and
+# needs JSON-schema structured output instead of forced tool calling.
+DISCUSS_MODEL = "anthropic:claude-sonnet-5-6"
+DISCUSS_MAX_TOKENS = 4000
+DISCUSS_STRUCTURED_METHOD = "json_schema"
 OTHER_DISCUSSIONS = 4  # recent discussions read for connections (one may be this book)
 
 
@@ -173,8 +178,8 @@ class DiscussMiddleware(AgentMiddleware[AgentState]):
             return None
         trace_id = current_trace_id()
         model = self.model()
-        assess = structured_call(model, KnowledgeReport)
-        write = structured_call(model, DiscussCopy)
+        assess = structured_call(model, KnowledgeReport, DISCUSS_STRUCTURED_METHOD)
+        write = structured_call(model, DiscussCopy, DISCUSS_STRUCTURED_METHOD)
         reactions: list[FeedbackItem] = []
         run = await run_discuss(
             text, runtime, assess, write, trace_id, self._search_factory(), reactions
