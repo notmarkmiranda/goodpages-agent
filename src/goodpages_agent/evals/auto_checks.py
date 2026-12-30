@@ -85,8 +85,8 @@ def row(rule: str, name: str, ok: bool | None, detail: str) -> dict[str, Any]:
 
 
 def rule_row(rule: str, name: str, problems: list[str]) -> dict[str, Any]:
-    """✅ with "none found", or ❌ with the problems the domain check gave."""
-    return row(rule, name, not problems, "; ".join(problems) or "none found")
+    """✅ (no detail), or ❌ with the problems the domain check gave."""
+    return row(rule, name, not problems, "; ".join(problems))  # passing rows need no detail
 
 
 def panel(sections: list[dict[str, Any]], note: str | None = None) -> dict[str, Any]:

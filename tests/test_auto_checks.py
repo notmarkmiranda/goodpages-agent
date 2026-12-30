@@ -89,7 +89,7 @@ def test_a_clean_follow_up_passes_every_row() -> None:
     }
     assert found["words"]["detail"] == "13 (max 60)"
     assert found["questions"]["detail"] == "0 (max 3)"
-    assert found["attribution"]["detail"] == "none found"
+    assert found["attribution"]["detail"] == ""  # passing rows carry no detail
 
 
 def test_a_92_word_follow_up_fails_words() -> None:

@@ -89,7 +89,10 @@ li.mentioned { font-weight: 600; }
 .checks { margin-bottom: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fbfaf7; font-size: 13px; }
 .checks h2 { margin-bottom: 6px; }
 .checks .section { font-weight: 600; margin: 6px 0 2px; }
-.checks .check { display: grid; grid-template-columns: 1.4em max-content 1fr; gap: 0 6px; }
+/* Mark + name on one line; the explanation wraps underneath, full width (Dec 30). */
+.checks .check { display: grid; grid-template-columns: 1.4em 1fr; gap: 0 6px; margin: 2px 0; }
+.checks .check .name { overflow-wrap: anywhere; }
+.checks .check .detail { grid-column: 2; overflow-wrap: anywhere; font-size: 12px; }
 .checks .check.ok .mark { color: var(--ok); }
 .checks .check.bad { color: var(--warn); }
 .checks .check .detail { color: var(--muted); }

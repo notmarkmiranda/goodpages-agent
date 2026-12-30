@@ -196,7 +196,8 @@ function renderChecks(view) {
       const mark = r.ok === true ? "✅" : r.ok === false ? "❌" : "ℹ️";
       const cls = r.ok === true ? "ok" : r.ok === false ? "bad" : "info";
       box.append(el("div", { class: "check " + cls },
-        el("span", { class: "mark" }, mark), el("span", {}, text(r.name)), el("span", { class: "detail" }, text(r.detail))));
+        el("span", { class: "mark" }, mark), el("span", { class: "name" }, text(r.name)),
+        r.detail ? el("span", { class: "detail" }, text(r.detail)) : null));
     }
   }
 }
