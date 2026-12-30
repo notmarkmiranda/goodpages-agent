@@ -61,24 +61,24 @@ def session_rules(session_id: str) -> list[dict[str, Any]]:
     return [r for r in rules if r.get("session_id") == session_id]
 
 
-def ensure_queue(client: ls.Client) -> str:
-    found = list(client.list_annotation_queues(name=online.REVIEW_QUEUE))
+def ensure_queue(
+    client: ls.Client,
+    name: str = online.REVIEW_QUEUE,
+    description: str = online.QUEUE_DESCRIPTION,
+    rubric: str = online.QUEUE_RUBRIC,
+) -> str:
+    found = list(client.list_annotation_queues(name=name))
     if found:
         queue_id = str(found[0].id)
         client.update_annotation_queue(
-            queue_id,
-            name=online.REVIEW_QUEUE,
-            description=online.QUEUE_DESCRIPTION,
-            rubric_instructions=online.QUEUE_RUBRIC,
+            queue_id, name=name, description=description, rubric_instructions=rubric
         )
-        print(f"queue {online.REVIEW_QUEUE}: updated ({queue_id})")
+        print(f"queue {name}: updated ({queue_id})")
         return queue_id
     queue = client.create_annotation_queue(
-        name=online.REVIEW_QUEUE,
-        description=online.QUEUE_DESCRIPTION,
-        rubric_instructions=online.QUEUE_RUBRIC,
+        name=name, description=description, rubric_instructions=rubric
     )
-    print(f"queue {online.REVIEW_QUEUE}: created ({queue.id})")
+    print(f"queue {name}: created ({queue.id})")
     return str(queue.id)
 
 
@@ -106,31 +106,37 @@ def ensure_evaluator(client: ls.Client, session_id: str, rules: list[dict[str, A
     return rule_id
 
 
-def ensure_review_rule(session_id: str, queue_id: str, rules: list[dict[str, Any]]) -> str:
+def ensure_review_rule(
+    session_id: str,
+    queue_id: str,
+    rules: list[dict[str, Any]],
+    name: str = online.REVIEW_RULE,
+    trace_filter: str | None = None,
+) -> str:
     body = {
-        "display_name": online.REVIEW_RULE,
+        "display_name": name,
         "session_id": session_id,
         "filter": online.RUN_FILTER,
-        "trace_filter": online.review_trace_filter(),
+        "trace_filter": trace_filter or online.review_trace_filter(),
         "sampling_rate": 1.0,
         "is_enabled": True,
         "add_to_annotation_queue_id": queue_id,
     }
-    current = next((r for r in rules if r["display_name"] == online.REVIEW_RULE), None)
+    current = next((r for r in rules if r["display_name"] == name), None)
     if current:
         rest("PATCH", f"/api/v1/runs/rules/{current['id']}", json=body)
-        print(f"rule {online.REVIEW_RULE}: updated ({current['id']})")
+        print(f"rule {name}: updated ({current['id']})")
         return current["id"]
     created = rest("POST", "/api/v1/runs/rules", json=body)
-    print(f"rule {online.REVIEW_RULE}: created ({created['id']})")
+    print(f"rule {name}: created ({created['id']})")
     return created["id"]
 
 
-def check_rule(rule_id: str) -> dict[str, Any]:
+def check_rule(rule_id: str, trace_filter: str | None = None) -> dict[str, Any]:
     """Read the rule back: LangSmith stored the filters and the queue we asked for."""
     rules = rest("GET", "/api/v1/runs/rules", params={"id": rule_id})
     rule = next(r for r in rules if r["id"] == rule_id)
-    expected = (online.RUN_FILTER, online.review_trace_filter())
+    expected = (online.RUN_FILTER, trace_filter or online.review_trace_filter())
     if (rule["filter"], rule["trace_filter"]) != expected or not rule["is_enabled"]:
         raise SystemExit(f"rule {rule_id} was not stored as asked: {rule}")
     return rule
@@ -160,6 +166,8 @@ def main() -> int:
         print(f"queue: {online.REVIEW_QUEUE}")
         print(f"rule: {online.REVIEW_RULE}")
         print(f"filter: {online.RUN_FILTER}\ntrace filter: {online.review_trace_filter()}")
+        print(f"queue: {online.RAVEN_QUEUE}\nrule: {online.RAVEN_RULE}")
+        print(f"trace filter: {online.review_trace_filter(online.RAVEN_FLAGS)}")
         judge = online_judges.rule_body("<session>")
         print(
             f"judge: {judge['display_name']} on {judge['filter']}, "
@@ -175,8 +183,17 @@ def main() -> int:
     evaluator_id = ensure_evaluator(client, session_id, rules)
     rule_id = ensure_review_rule(session_id, queue_id, rules)
     judge_rule_id = ensure_online_judge(session_id, rules)
+    raven_filter = online.review_trace_filter(online.RAVEN_FLAGS)
+    raven_queue_id = ensure_queue(
+        client, online.RAVEN_QUEUE, online.RAVEN_QUEUE_DESCRIPTION, online.RAVEN_QUEUE_RUBRIC
+    )
+    raven_rule_id = ensure_review_rule(
+        session_id, raven_queue_id, rules, online.RAVEN_RULE, raven_filter
+    )
     rule = check_rule(rule_id)
     print(f"rule checked: adds to {rule['add_to_annotation_queue_name']}")
+    raven_rule = check_rule(raven_rule_id, raven_filter)
+    print(f"rule checked: adds to {raven_rule['add_to_annotation_queue_name']}")
     print(
         json.dumps(
             {
@@ -185,6 +202,8 @@ def main() -> int:
                 "queue_id": queue_id,
                 "review_rule_id": rule_id,
                 "spoiler_judge_rule_id": judge_rule_id,
+                "raven_queue_id": raven_queue_id,
+                "raven_rule_id": raven_rule_id,
             },
             indent=2,
         )

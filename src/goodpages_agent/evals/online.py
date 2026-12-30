@@ -28,6 +28,10 @@ ENVIRONMENT = "production"
 EVALUATOR_PREFIX = "goodpages-raven"
 REVIEW_QUEUE = "goodpages-review"
 REVIEW_RULE = "goodpages-review: flagged traces"
+# raven-1 only (Mark, Dec 30): what the behaviour monitor caught, apart from code checks
+# and reader feedback (which stay in goodpages-review with raven-1's flags too).
+RAVEN_QUEUE = "goodpages-raven"
+RAVEN_RULE = "goodpages-raven: raven-1 flags"
 
 _NOT_APPLICABLE_YES = "Answer yes when this does not apply"
 
@@ -183,6 +187,22 @@ REVIEW_FLAGS: list[Flag] = [
     Flag("reader_skipped_all", ">", 0.5, "the reader skipped all three picks"),
     Flag("reader_later_status", "<", 0.5, "a picked book was later abandoned"),
 ]
+
+
+RAVEN_FLAGS: list[Flag] = [_raven_flag(k) for k in RAVEN_QUESTIONS]
+
+RAVEN_QUEUE_DESCRIPTION = (
+    "Conversations raven-1 flagged: any of its ten questions answered on the wrong side "
+    "(history first, tool recovery, loops, critic loop, Ask constraints, frustration, "
+    "prompt injection, recap fact check, Discuss spoilers, invented plot). raven-1 only; "
+    "code checks and reader feedback go to " + REVIEW_QUEUE + ". Filled by the automation "
+    "rule '" + RAVEN_RULE + "' (scripts/setup_online_evals.py)."
+)
+RAVEN_QUEUE_RUBRIC = (
+    "Open the thread's Thread Feedback to see which raven_* question flagged (scores near "
+    "1 mean yes, near 0 mean no). Decide whether raven-1 was right: if the agent really "
+    "did it, note what to fix; if not, note why raven-1 misread the conversation."
+)
 
 
 # The rule matches root runs (``RUN_FILTER``) whose trace root carries any flag

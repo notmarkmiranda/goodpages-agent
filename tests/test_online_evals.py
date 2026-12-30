@@ -74,3 +74,13 @@ def test_the_evaluator_name_changes_with_the_questions() -> None:
     assert name.startswith(online.EVALUATOR_PREFIX + "-") and name == online.evaluator_name()
     changed = {**online.RAVEN_QUESTIONS, "raven_loop": {"type": "noul", "instructions": "x"}}
     assert online.evaluator_name(changed) != name
+
+
+def test_the_raven_queue_takes_only_raven_flags() -> None:
+    """Mark (Dec 30): a raven-1-only queue, apart from code checks and reader feedback."""
+    from goodpages_agent.evals import online
+
+    assert [f.key for f in online.RAVEN_FLAGS] == list(online.RAVEN_QUESTIONS)
+    raven = online.review_trace_filter(online.RAVEN_FLAGS)
+    assert "raven_spoiler" in raven and "code_" not in raven and "reader_" not in raven
+    assert online.RAVEN_QUEUE != online.REVIEW_QUEUE
