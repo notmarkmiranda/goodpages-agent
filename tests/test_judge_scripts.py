@@ -382,3 +382,20 @@ def test_online_judge_model_names_the_workspace_key_secret_never_a_value() -> No
         "id": ["ANTHROPIC_API_KEY"],
     }
     assert "temperature" not in kwargs
+
+
+def test_replay_uses_the_live_agents_limits() -> None:
+    """Dec 30: the Ask comparison looped on check_picks because the replay's copied limits
+    missed exit_behavior="end"; it now reuses agent.py's own limit middleware."""
+    from langchain.agents.middleware import ToolCallLimitMiddleware
+
+    import agent as entry
+    from scripts.picks_replay import agent_limits
+
+    limits = agent_limits()
+    live = [m for m in entry.agent.config["middleware"] if m in limits]
+    assert limits == live and len(limits) == 4
+    check = next(
+        m for m in limits if isinstance(m, ToolCallLimitMiddleware) and m.tool_name == "check_picks"
+    )
+    assert check.exit_behavior == "end" and check.run_limit == entry.CHECKS_PER_RUN

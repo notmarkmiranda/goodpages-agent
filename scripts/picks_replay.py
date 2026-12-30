@@ -164,12 +164,22 @@ def install() -> None:
     middleware.feedback.poster = no_feedback
 
 
-def build_graph(model):
-    from deepagents import create_deep_agent
+def agent_limits() -> list:
+    """The live agent's own per-run limits (agent.py), so the replay can't drift from them.
+    Dec 30: a copied list missed the check limit's exit_behavior="end" and the replay
+    looped on check_picks until the recursion limit."""
     from langchain.agents.middleware import ModelCallLimitMiddleware, ToolCallLimitMiddleware
-    from langchain.agents.structured_output import ToolStrategy
 
     import agent as entry
+
+    kinds = (ModelCallLimitMiddleware, ToolCallLimitMiddleware)
+    return [m for m in entry.agent.config["middleware"] if isinstance(m, kinds)]
+
+
+def build_graph(model):
+    from deepagents import create_deep_agent
+    from langchain.agents.structured_output import ToolStrategy
+
     from goodpages_agent.domain.picks_response import PicksAnswer
     from middleware.picks import PicksMiddleware
     from tools.check_picks import check_picks
@@ -182,10 +192,7 @@ def build_graph(model):
         tools=[*READING_TOOLS, check_picks],
         middleware=[
             PicksMiddleware(),
-            ModelCallLimitMiddleware(run_limit=entry.MODEL_CALLS_PER_RUN, exit_behavior="end"),
-            ToolCallLimitMiddleware(run_limit=entry.TOOL_CALLS_PER_RUN),
-            ToolCallLimitMiddleware(tool_name="search_books", run_limit=entry.SEARCHES_PER_RUN),
-            ToolCallLimitMiddleware(tool_name="check_picks", run_limit=entry.CHECKS_PER_RUN),
+            *agent_limits(),
         ],
         response_format=ToolStrategy(PicksAnswer),
         context_schema=AgentContext,
