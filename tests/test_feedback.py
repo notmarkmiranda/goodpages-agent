@@ -5,19 +5,21 @@ from goodpages_agent.domain.feedback import (
     CODE_ASK_CONSTRAINTS,
     CODE_PICK_RULES,
     CODE_RECAP_FACTS,
+    READER_DISCUSS_REACTION,
     READER_LATER_STATUS,
     READER_OUTCOME,
     READER_SET_REACTION,
     READER_SKIPPED_ALL,
     as_run_id,
     ask_constraints_feedback,
+    discuss_reaction_feedback,
     feedback_id,
     outcome_feedback,
     pick_rules_feedback,
     recap_facts_feedback,
 )
 from goodpages_agent.domain.pick_check import CheckedPick
-from goodpages_agent.domain.types import Pick
+from goodpages_agent.domain.types import Discussion, DiscussMessage, Pick
 
 RUN = "1d2e3f40-3333-4c3c-9c00-000000000001"
 OTHER_RUN = "1d2e3f40-3333-4c3c-9c00-000000000002"
@@ -233,3 +235,72 @@ def test_checked_picks_keep_ask_verdicts_through_state() -> None:
     assert CheckedPick.from_state(c.to_state()) == c
     old = {"pick": c.pick.model_dump(by_alias=True), "problems": []}  # saved before D6
     assert CheckedPick.from_state(old).ask_unmet == []
+
+
+def agent_msg(reaction=None, trace=RUN, **extra) -> DiscussMessage:
+    return DiscussMessage.model_validate(
+        {
+            "role": "agent",
+            "text": "A reply",
+            "at": "2026-12-30T10:00:00Z",
+            "traceId": trace,
+            "reaction": reaction,
+            **extra,
+        }
+    )
+
+
+def test_discuss_reactions_score_up_1_and_down_0_on_the_reply_s_run() -> None:
+    items = discuss_reaction_feedback([agent_msg("up"), agent_msg("down", trace=OTHER_RUN)])
+    assert [(i.run_id, i.key, i.score, i.value) for i in items] == [
+        (RUN, READER_DISCUSS_REACTION, 1, "up"),
+        (OTHER_RUN, READER_DISCUSS_REACTION, 0, "down"),
+    ]
+    assert items[0].feedback_id == feedback_id(RUN, READER_DISCUSS_REACTION)
+
+
+def test_discuss_reaction_ids_are_deterministic_so_a_change_updates() -> None:
+    (up,) = discuss_reaction_feedback([agent_msg("up")])
+    (again,) = discuss_reaction_feedback([agent_msg("up")])
+    (down,) = discuss_reaction_feedback([agent_msg("down")])
+    assert up.feedback_id == again.feedback_id == down.feedback_id
+    assert (up.score, down.score) == (1, 0)
+    # The same reply in both lists (or twice) is posted once.
+    assert len(discuss_reaction_feedback([agent_msg("up"), agent_msg("up")])) == 1
+
+
+def test_discuss_reactions_skip_reader_messages_missing_or_bad_trace_ids() -> None:
+    reader = DiscussMessage.model_validate(
+        {"role": "reader", "text": "Hm", "at": "2026-12-30T10:00:00Z", "reaction": "up"}
+    )
+    assert (
+        discuss_reaction_feedback(
+            [
+                reader,
+                agent_msg(None),
+                agent_msg("up", trace=None),
+                agent_msg("up", trace="not-a-run"),
+                agent_msg("sideways"),
+            ]
+        )
+        == []
+    )
+
+
+def test_discuss_reactions_read_other_discussions_too() -> None:
+    other = Discussion.model_validate(
+        {
+            "bookId": "b2",
+            "title": "Other",
+            "author": None,
+            "updatedAt": "2026-12-29",
+            "messages": [agent_msg("down", trace=OTHER_RUN).model_dump(by_alias=True)],
+        }
+    )
+    items = discuss_reaction_feedback([agent_msg("up")], [other])
+    assert [(i.run_id, i.value) for i in items] == [(RUN, "up"), (OTHER_RUN, "down")]
+
+
+def test_an_unknown_reaction_never_fails_the_message_parse() -> None:
+    assert agent_msg("meh").reaction is None
+    assert agent_msg("down").reaction == "down"

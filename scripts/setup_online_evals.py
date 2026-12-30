@@ -84,7 +84,7 @@ def ensure_queue(
 
 def ensure_evaluator(client: ls.Client, session_id: str, rules: list[dict[str, Any]]) -> str:
     name = online.evaluator_name()
-    ours = [r for r in rules if r["display_name"].startswith(online.EVALUATOR_PREFIX)]
+    ours = [r for r in rules if online.is_evaluator_name(r["display_name"])]
     current = next((r for r in ours if r["display_name"] == name), None)
     if current:
         print(f"evaluator {name}: up to date ({current['id']})")

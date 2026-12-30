@@ -162,6 +162,87 @@ def test_null_message_on_a_saved_discussion_is_a_check_in(
     assert feedback_poster.items[0].score == 1
 
 
+REACTED_RUN = "1d2e3f40-3333-4c3c-9c00-0000000000a1"
+OTHER_REACTED_RUN = "1d2e3f40-3333-4c3c-9c00-0000000000a2"
+
+
+def test_saved_reactions_are_posted_as_reader_feedback(
+    example, monkeypatch, feedback_poster
+) -> None:
+    """Reacted agent messages in this book's discussion and the other recent ones become
+    reader_discuss_reaction feedback on their own runs; the reply itself is unaffected."""
+    at = "2026-12-28T20:14:00Z"
+    mine = {
+        "discussions": [
+            {
+                "bookId": BOOK_ID,
+                "title": "The Left Hand of Darkness",
+                "author": "Ursula K. Le Guin",
+                "updatedAt": at,
+                "messages": [
+                    {
+                        "role": "agent",
+                        "text": "Hi",
+                        "at": at,
+                        "traceId": REACTED_RUN,
+                        "reaction": "down",
+                        "spoilerLimitPercent": 42,
+                    },
+                    {"role": "reader", "text": "Hm", "at": at, "reaction": "up"},
+                    {"role": "agent", "text": "No trace", "at": at, "reaction": "up"},
+                    {
+                        "role": "agent",
+                        "text": "Bad trace",
+                        "at": at,
+                        "traceId": "nope",
+                        "reaction": "up",
+                    },
+                    {"role": "agent", "text": "None yet", "at": at, "traceId": RUN_ID},
+                ],
+            }
+        ]
+    }
+    others = {
+        "discussions": [
+            {
+                "bookId": "0b9d3a2e-1111-4c1a-9a00-0000000000ff",
+                "title": "Other",
+                "author": None,
+                "updatedAt": at,
+                "messages": [
+                    {
+                        "role": "agent",
+                        "text": "Yo",
+                        "at": at,
+                        "traceId": OTHER_REACTED_RUN,
+                        "reaction": "up",
+                    }
+                ],
+            }
+        ]
+    }
+    outputs = {
+        **example_outputs(example),
+        "get_discussions": lambda args: mine if "bookId" in args else others,
+    }
+    monkeypatch.setattr(goodpages, "make_client", FakeGoodPages(outputs).client_factory())
+    agent, _, _ = build(
+        discuss_replies=[
+            knowledge_reply("well"),
+            discuss_reply("He does keep everyone at arm's length. Has anyone got through?"),
+        ]
+    )
+    response = invoke(agent, follow_up("The narrator feels distant."))["structured_response"]
+    assert response["kind"] == "discuss" and response["reply"].startswith("He does keep")
+    got = [(i.key, i.run_id, i.score, i.value) for i in feedback_poster.items]
+    assert got == [
+        ("code_discuss_checks", RUN_ID, 1, None),
+        ("reader_discuss_reaction", REACTED_RUN, 0, "down"),
+        ("reader_discuss_reaction", OTHER_REACTED_RUN, 1, "up"),
+    ]
+    assert len(feedback_poster.calls) == 1  # one background post per run
+
+
 def test_a_follow_up_retry_scores_a_half(server, feedback_poster) -> None:
     agent, model, _ = build(
         discuss_replies=[

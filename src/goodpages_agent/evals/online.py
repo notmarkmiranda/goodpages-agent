@@ -13,7 +13,8 @@ creates or updates them in LangSmith.
   ``code_discuss_checks`` (1 first try, 0.5 after the retry, 0 fallback) and
   ``code_ask_constraints`` (share of the last check's picks meeting the Ask).
 - **Reader feedback** the agent posts from the app's outcome reports:
-  ``reader_set_reaction``, ``reader_skipped_all``, ``reader_later_status``.
+  ``reader_set_reaction``, ``reader_skipped_all``, ``reader_later_status``, and
+  from saved discussions ``reader_discuss_reaction`` (a Discuss reply's 👍/👎).
 - **Review rule**: one automation rule on root runs that adds a trace to the
   ``goodpages-review`` annotation queue when any of those flags.
 """
@@ -186,6 +187,7 @@ REVIEW_FLAGS: list[Flag] = [
     Flag("reader_set_reaction", "<", 0.5, "the reader gave the set a thumbs-down"),
     Flag("reader_skipped_all", ">", 0.5, "the reader skipped all three picks"),
     Flag("reader_later_status", "<", 0.5, "a picked book was later abandoned"),
+    Flag("reader_discuss_reaction", "<", 0.5, "the reader gave a Discuss reply a thumbs-down"),
 ]
 
 
@@ -227,10 +229,23 @@ def evaluator_name(questions: dict[str, dict[str, Any]] = RAVEN_QUESTIONS) -> st
     return f"{EVALUATOR_PREFIX}-{questions_fingerprint(questions)}"
 
 
+def is_evaluator_name(name: str) -> bool:
+    """A raven-1 evaluator this script made (``goodpages-raven-<8 hex>``). Only these are
+    replaced when the questions change; never the ``goodpages-raven: raven-1 flags``
+    queue rule, whose name shares the prefix."""
+    head, _, fingerprint = name.rpartition("-")
+    return (
+        head == EVALUATOR_PREFIX
+        and len(fingerprint) == 8
+        and all(c in "0123456789abcdef" for c in fingerprint)
+    )
+
+
 QUEUE_DESCRIPTION = (
     "Good Pages agent traces to review: a raven-1 flag (including a Discuss spoiler or "
     "invented plot), a failed code check, a "
-    "thumbs-down on a set, all three picks skipped, or a picked book later abandoned. "
+    "thumbs-down on a set or a Discuss reply, all three picks skipped, or a picked book later "
+    "abandoned. "
     "Filled by the automation rule '" + REVIEW_RULE + "' (scripts/setup_online_evals.py)."
 )
 

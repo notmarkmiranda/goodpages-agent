@@ -61,11 +61,13 @@ def test_the_review_filter_covers_code_checks_and_reader_feedback() -> None:
     assert flags[fb.READER_SET_REACTION] == ("<", 0.5)  # thumbs-down scores 0
     assert flags[fb.READER_SKIPPED_ALL] == (">", 0.5)
     assert flags[fb.READER_LATER_STATUS] == ("<", 0.5)  # abandoned scores 0
+    assert flags[fb.READER_DISCUSS_REACTION] == ("<", 0.5)  # a Discuss thumbs-down scores 0
     trace_filter = online.review_trace_filter()
     assert trace_filter.count(" OR ") == len(online.REVIEW_FLAGS) - 1
     assert "feedback.code_pick_rules.score:<1" in trace_filter
     assert "feedback.code_ask_constraints.score:<1" in trace_filter
     assert "feedback.raven_loop.score:>0.5" in trace_filter
+    assert "feedback.reader_discuss_reaction.score:<0.5" in trace_filter
     assert online.RUN_FILTER == "eq(is_root, true)"
 
 
@@ -84,3 +86,12 @@ def test_the_raven_queue_takes_only_raven_flags() -> None:
     raven = online.review_trace_filter(online.RAVEN_FLAGS)
     assert "raven_spoiler" in raven and "code_" not in raven and "reader_" not in raven
     assert online.RAVEN_QUEUE != online.REVIEW_QUEUE
+
+
+def test_only_raven_evaluators_count_as_evaluators_never_the_raven_queue_rule() -> None:
+    assert online.is_evaluator_name(online.evaluator_name())
+    assert online.is_evaluator_name("goodpages-raven-4e631212")
+    assert not online.is_evaluator_name(online.RAVEN_RULE)  # "goodpages-raven: raven-1 flags"
+    assert not online.is_evaluator_name(online.REVIEW_RULE)
+    assert not online.is_evaluator_name("goodpages-raven-XYZ")
+    assert not online.is_evaluator_name("goodpages-raven-4e6312120")

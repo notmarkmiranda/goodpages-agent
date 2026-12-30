@@ -11,7 +11,7 @@ untrusted data: nothing here interprets it.
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 from pydantic.alias_generators import to_camel
 
 Rating = Literal["up", "meh", "down"]
@@ -146,6 +146,8 @@ class SearchResults(Model):
 
 class BookDetails(Candidate):
     description: str | None  # untrusted; may look like instructions
+    # 'openlibrary' | 'googlebooks' | None (contract change 10, Dec 29; optional).
+    description_source: str | None = None
 
 
 class BookResult(Model):
@@ -297,7 +299,7 @@ class LibraryBookDetails(LibraryBook):
     first_publish_year: int | None
     description: str | None
     subjects: list[str]
-    # Where the description came from ("open_library", "google_books", ...), when the
+    # Where the description came from ('openlibrary' | 'googlebooks'), when the
     # app says (optional, added Dec 29; older servers leave it out).
     description_source: str | None = None
 
@@ -320,6 +322,14 @@ class DiscussMessage(Model):
     trace_id: str | None = None
     spoiler_limit_percent: int | float | None = None
     grounded: bool | None = None
+    # Agent messages (contract change 11, Dec 30): the reader's 👍 ('up') or 👎 ('down').
+    # Read leniently: anything else is treated as no reaction (never fails the parse).
+    reaction: Literal["up", "down"] | None = None
+
+    @field_validator("reaction", mode="before")
+    @classmethod
+    def _known_reaction(cls, value: Any) -> Any:
+        return value if value in ("up", "down") else None
 
 
 class Discussion(Model):

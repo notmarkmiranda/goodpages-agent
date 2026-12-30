@@ -12,6 +12,7 @@
 			"magic"
 		],
 		"inLibrary": false,
-		"description": "Two magicians revive English magic in the age of Napoleon."
+		"description": "Two magicians revive English magic in the age of Napoleon.",
+		"descriptionSource": "openlibrary"
 	}
 }

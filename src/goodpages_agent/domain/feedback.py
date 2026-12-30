@@ -12,6 +12,10 @@ sources:
   first try, 0.5 after the retry, 0 fallback) for Discuss, and
   ``code_ask_constraints`` (share of the last check's picks that break no
   constraint parsed from the Ask) for Ask runs.
+- **Discuss reactions** (Dec 30). The reader's 👍/👎 on a Discuss reply is saved
+  on that agent message (``DiscussMessage.reaction``, contract change 11). Each
+  Discuss run reads the saved discussions anyway; every reacted agent message
+  with a ``traceId`` becomes ``reader_discuss_reaction`` on that reply's run.
 
 Feedback ids are uuid5 of (run id, key, position or set), so the app sending
 the same report twice, or a run being retried, updates the same feedback
@@ -28,7 +32,14 @@ from pydantic import ValidationError, field_validator
 from goodpages_agent.domain.ask import AskConstraints
 from goodpages_agent.domain.pick_check import CheckedPick
 from goodpages_agent.domain.pick_rules import pick_set_violations
-from goodpages_agent.domain.types import LaterStatus, Model, Pick, PickOutcome
+from goodpages_agent.domain.types import (
+    Discussion,
+    DiscussMessage,
+    LaterStatus,
+    Model,
+    Pick,
+    PickOutcome,
+)
 
 # A fixed namespace for Good Pages feedback ids (uuid5 of a URL).
 FEEDBACK_NAMESPACE = uuid5(UUID("6ba7b811-9dad-11d1-80b4-00c04fd430c8"), "goodpages.app/feedback")
@@ -37,6 +48,7 @@ READER_OUTCOME = "reader_outcome"
 READER_LATER_STATUS = "reader_later_status"
 READER_SET_REACTION = "reader_set_reaction"
 READER_SKIPPED_ALL = "reader_skipped_all"
+READER_DISCUSS_REACTION = "reader_discuss_reaction"
 CODE_PICK_RULES = "code_pick_rules"
 CODE_RECAP_FACTS = "code_recap_facts"
 CODE_DISCUSS_CHECKS = "code_discuss_checks"
@@ -252,3 +264,36 @@ def ask_constraints_feedback(
         parts.append(f"{unknown} with data unknown for a constraint")
     score = round(len(met) / len(checked), 4)
     return _item(run, CODE_ASK_CONSTRAINTS, "", score, None, " | ".join(parts)[:2000])
+
+
+# --- Reader reactions to Discuss replies --------------------------------------
+
+
+def discuss_reaction_feedback(
+    history: Iterable[DiscussMessage], others: Iterable[Discussion] = ()
+) -> list[FeedbackItem]:
+    """``reader_discuss_reaction`` for every saved agent message with a reaction and a
+    traceId, in this book's discussion (``history``) and the other discussions read
+    with it: up 1, down 0, value the reaction, on the run named by the traceId.
+
+    The id is uuid5 of (traceId, key), so posting again each turn updates the same
+    feedback, and a changed reaction replaces it. A cleared reaction leaves the
+    message without one; its earlier feedback is left as it was (the saved
+    discussion keeps no record of the clear, so there is nothing to delete by).
+    Reader messages, missing or malformed traceIds and unknown reactions are skipped.
+    """
+    messages = [*history, *(m for d in others for m in d.messages)]
+    items: list[FeedbackItem] = []
+    for m in messages:
+        if m.role != "agent" or m.reaction not in REACTION_SCORES:
+            continue
+        run = as_run_id(m.trace_id) if m.trace_id else None
+        if run is None:
+            continue
+        comment = f"reader reacted {m.reaction} to a Discuss reply"
+        items.append(
+            _item(
+                run, READER_DISCUSS_REACTION, "", REACTION_SCORES[m.reaction], m.reaction, comment
+            )
+        )
+    return _dedupe(items)

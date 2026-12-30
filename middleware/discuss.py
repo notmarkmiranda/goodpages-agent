@@ -16,8 +16,11 @@ picks loop never starts:
    run's id as traceId.
 
 After the run, ``code_discuss_checks`` goes to LangSmith as feedback, in the
-background. AI off, no token, a book that isn't the reader's or a bad request
-give a polite DiscussResponse saying Discuss isn't available (no model call).
+background, together with ``reader_discuss_reaction`` for every reader 👍/👎
+saved on an agent message in the discussions read in step 1 (on that reply's
+traceId; ``domain/feedback.discuss_reaction_feedback``). AI off, no token, a
+book that isn't the reader's or a bad request give a polite DiscussResponse
+saying Discuss isn't available (no model call).
 """
 
 import asyncio
@@ -41,7 +44,11 @@ from goodpages_agent.domain.discuss import (
     unavailable_response,
 )
 from goodpages_agent.domain.discuss_writer import Assess, Search, Write, discuss
-from goodpages_agent.domain.feedback import discuss_checks_feedback
+from goodpages_agent.domain.feedback import (
+    FeedbackItem,
+    discuss_checks_feedback,
+    discuss_reaction_feedback,
+)
 from goodpages_agent.domain.types import Discussion, DiscussMessage, LibraryBookDetails
 from goodpages_agent.tools.mcp_client import AiDisabled, GoodPagesMcp, NotFound
 from goodpages_agent.tools.views import NO_TOKEN
@@ -103,8 +110,11 @@ async def run_discuss(
     write: Write,
     trace_id: str,
     search: Search | None = None,
+    reactions: list[FeedbackItem] | None = None,
 ) -> DiscussRun:
-    """The answer to a discuss message: never raises on bad input or a refusal."""
+    """The answer to a discuss message: never raises on bad input or a refusal.
+    ``reactions``, when given, receives the reader-reaction feedback for the saved
+    discussions that were read (nothing when they couldn't be)."""
     request = parse_discuss_request(text)
     if request is None:
         response = unavailable_response("bad_request", request_book_id(text), trace_id)
@@ -122,6 +132,11 @@ async def run_discuss(
             reason = "signed_out" if inputs == NO_TOKEN else "unavailable"
         response = unavailable_response(reason, request.book_id, trace_id)
         return DiscussRun(response, None, [], 0, f"Discuss unavailable: {reason}.")
+    if reactions is not None:
+        try:
+            reactions.extend(discuss_reaction_feedback(inputs.history, inputs.others))
+        except Exception:  # feedback must never cost the reader their reply
+            pass
     return await discuss(
         inputs.book,
         message=request.message,
@@ -160,10 +175,12 @@ class DiscussMiddleware(AgentMiddleware[AgentState]):
         model = self.model()
         assess = structured_call(model, KnowledgeReport)
         write = structured_call(model, DiscussCopy)
-        run = await run_discuss(text, runtime, assess, write, trace_id, self._search_factory())
+        reactions: list[FeedbackItem] = []
+        run = await run_discuss(
+            text, runtime, assess, write, trace_id, self._search_factory(), reactions
+        )
         item = discuss_checks_feedback(trace_id, run.outcome, run.problems)
-        if item:
-            post_feedback([item])
+        post_feedback([item, *reactions])
         return {
             "structured_response": run.response.model_dump(by_alias=True),
             "messages": [AIMessage(run.note)],

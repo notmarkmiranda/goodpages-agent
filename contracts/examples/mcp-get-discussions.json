@@ -17,7 +17,8 @@
 					],
 					"traceId": "1d2e3f40-3333-4c3c-9c00-000000000004",
 					"spoilerLimitPercent": 42,
-					"grounded": false
+					"grounded": false,
+					"reaction": "up"
 				},
 				{
 					"role": "reader",

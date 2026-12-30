@@ -67,3 +67,5 @@ def test_discuss_examples_parse_as_domain_types() -> None:
     assert reader.spoiler_limit_percent is None and reader.grounded is None
     wire = agent.model_dump(by_alias=True, exclude_none=True)
     assert wire["spoilerLimitPercent"] == 42 and wire["grounded"] is False
+    assert agent.reaction == "up" and reader.reaction is None  # contract change 11
+    assert wire["reaction"] == "up"
