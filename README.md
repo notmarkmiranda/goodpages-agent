@@ -206,6 +206,17 @@ uv run python scripts/judge_agreement.py         # after labelling: judges vs yo
 
 On any fail, `label_fail_reasons` holds one or more chips (`generic`, `wrong_fact`, `spoiler`, `awkward_wording`, `bad_fit`, `too_long`, `other`) as a comma-separated value with no score (freeform in LangSmith, checked by the rubric item's regex: LangSmith's multi-select categories store numbers, not words); `label_note` is free text. Label only the keys for each run's kind. `judge_agreement.py` rebuilds each judge's input from the trace, runs the judges on your labelled runs and prints, per key: % same pass/fail, Cohen's kappa, your and the judge's pass rates, the confusion counts (judge pass / you fail: the judge is too lenient; judge fail / you pass: too strict) and every disagreement with the judge's reason; then the most common fail reasons, yours (`label_fail_reasons`) against the judges' (their chips on failed answers), counted once per run. Fix the judge prompt where it disagrees with you, then rerun. After the agreement table it prints, separately, the **automatic checks** summary (`evals/auto_checks.py` `checks_summary`): per kind, how many labelled runs break at least one rule under today's rules and which (e.g. `discuss  26 runs, 4 break at least one rule: words 3, attribution 1`). Code decides those, so they never count as agreement or disagreement.
 
+### The golden dataset
+
+```bash
+uv run python scripts/build_golden.py                                  # labelled runs -> goodpages-golden (--dry-run counts only)
+uv run python scripts/judge_agreement.py --golden                      # judges vs the frozen answer key
+uv run python scripts/judge_agreement.py --golden --experiment         # ... recorded as a LangSmith experiment
+uv run python scripts/judge_agreement.py --golden --experiment --fake  # offline plumbing check: prints the plan, uploads nothing
+```
+
+A frozen answer key (Mark, Dec 30) so judge calibration can be re-checked after any judge change without relabelling. `build_golden.py` reads every run with your labels (the newest `label_*` feedback per key, as the labelling page reads them), rebuilds each run's judge input from its trace (`labels.judge_case`, the same as `judge_agreement.py`) and upserts one example per run into `goodpages-golden` (pure builders in `evals/golden.py`): inputs `{kind, case}` (the judge input, untrusted text as-is), reference `{labels: {label key: "pass"/"fail"}, failReasons, note}`, metadata `{key: run id, run_id, kind, labelled_at, source: "label-page"}`. Idempotent by `metadata.key`: relabelled runs are updated, new ones added, nothing deleted unless `--prune`. Rerun it after a labelling session. `judge_agreement.py --golden` runs the judges on the stored cases (no trace re-reading) and prints the same agreement table and fail-reason comparison. `--experiment` also records it on `goodpages-golden` as `golden-judges-<judge model short>-<MMDD-HHMM>` with metadata `judge_model` and `judges_version` (`judges.judges_fingerprint()`, an 8-hex hash of the judge prompts: the same version means the same prompts); per example, `judge_<question>` (1 pass / 0 fail, with the judge's comment), `agree_label_<question>` (1 when it matches your label) and, when both failed, `fail_reasons_overlap` (Jaccard of the chips). Compare experiments in the dataset's view to see a prompt change's effect. `--fake` never uploads (it implies `--dry-run`).
+
 ### The labelling page
 
 ```bash

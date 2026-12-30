@@ -3,6 +3,8 @@
     uv run python scripts/judge_agreement.py            # real judge (ANTHROPIC_API_KEY)
     uv run python scripts/judge_agreement.py --fake     # scripted judge, to try the plumbing
     uv run python scripts/judge_agreement.py --judge-model anthropic:claude-opus-5-6
+    uv run python scripts/judge_agreement.py --golden               # the frozen answer key
+    uv run python scripts/judge_agreement.py --golden --experiment  # ... recorded in LangSmith
 
 Reads the runs in the goodpages-labels queue and Mark's label_* feedback on
 them, rebuilds each judge's input from the trace (the recap lines; the
@@ -17,36 +19,34 @@ the labelling page's panel): per kind, how many labelled runs break at least one
 under today's rules, and which rules. Code decides those; they aren't judgment, so
 they're not in the agreement table. Changes nothing in LangSmith. Needs
 LANGSMITH_API_KEY.
+
+--golden reads the goodpages-golden dataset instead (scripts/build_golden.py: the
+stored judge input and Mark's labels per run, no trace re-reading) and prints the same
+agreement table and fail-reason comparison (no automatic checks: they need the trace).
+--experiment also records it as a LangSmith experiment on goodpages-golden, named
+"golden-judges-<judge model short>-<MMDD-HHMM>", metadata judge_model and
+judges_version (judges.judges_fingerprint(), a hash of the judge prompts, so runs are
+comparable over time). --dry-run (implied by --fake: scripted verdicts are never
+uploaded) prints the experiment it would record and the table, uploading nothing.
 """
 
 import argparse
 import asyncio
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
-from goodpages_agent.evals import auto_checks, labels  # noqa: E402
+from goodpages_agent.evals import auto_checks, golden, labels  # noqa: E402
 from goodpages_agent.evals.judges import (  # noqa: E402
-    DISCUSS_NO_INVENTED_PLOT,
-    DISCUSS_QUALITY,
-    DISCUSS_SPOILER_SAFE,
     JUDGE_MODEL,
-    PICK_FIT,
-    RECAP_TONE,
     FakeJudge,
     JudgeCall,
-    applies,
-    run_judge,
+    judges_fingerprint,
 )
-
-JUDGES_FOR_KIND = {
-    "recap": [RECAP_TONE],
-    "discuss": [DISCUSS_QUALITY, DISCUSS_SPOILER_SAFE, DISCUSS_NO_INVENTED_PLOT],
-    "picks": [PICK_FIT],
-}
 
 
 def newest_feedback(client, run_ids: list[str], keys: list[str]) -> dict[str, dict[str, Any]]:
@@ -96,11 +96,7 @@ def judge_input(client, run) -> tuple[str, dict[str, Any] | None, dict[str, Any]
 
 
 async def judge_run(kind: str, case: dict[str, Any] | None, call: JudgeCall) -> dict[str, Any]:
-    results = {}
-    for judge in JUDGES_FOR_KIND.get(kind, []):
-        if applies(judge, case) is None:
-            results[judge.key] = await run_judge(judge, case, call)
-    return results
+    return await golden.judge_results(kind, case, call)
 
 
 async def agreement(
@@ -123,9 +119,7 @@ async def agreement(
         kind, case, checks = judge_input(client, run)
         checked.append((kind, checks))
         results = await judge_run(kind, case, call)
-        for r in results.values():
-            if r.get("score") is None and str(r.get("comment", "")).startswith("judge failed"):
-                failures.append(f"{r['key']}: {r['comment']}")
+        failures += golden.judge_failures(results)
         pairs += labels.judge_pairs(run_id, values, results)
         reasons.append((human_reasons.get(run_id, []), labels.judge_fail_reasons(results)))
     if failures:
@@ -137,6 +131,49 @@ async def agreement(
     )
 
 
+def golden_rows(client) -> list[golden.GoldenRow]:
+    if not client.has_dataset(dataset_name=golden.DATASET):
+        raise SystemExit(f"No {golden.DATASET} dataset: run scripts/build_golden.py first.")
+    rows = []
+    for e in client.list_examples(dataset_name=golden.DATASET):
+        key = (e.metadata or {}).get("key") or str(e.id)
+        row = golden.golden_row(e.inputs, e.outputs, key)
+        if row is not None:
+            rows.append(row)
+    return rows
+
+
+async def golden_report(client, call: JudgeCall) -> int:
+    rows = golden_rows(client)
+    print(f"{len(rows)} golden examples ({golden.DATASET}).")
+    report, reasons, failures = await golden.golden_agreement(rows, call)
+    if failures:
+        print(f"{len(failures)} judge calls failed; the first: {failures[0]}")
+    print(labels.format_agreement(report, reasons))
+    return 0
+
+
+def experiment_plan(model: str) -> tuple[str, dict[str, str]]:
+    prefix = golden.experiment_prefix(model, datetime.now())
+    return prefix, {"judge_model": model, "judges_version": judges_fingerprint()}
+
+
+async def golden_experiment(call: JudgeCall, model: str) -> int:
+    from langsmith import aevaluate
+
+    prefix, metadata = experiment_plan(model)
+    results = await aevaluate(
+        golden.golden_target,
+        data=golden.DATASET,
+        evaluators=[golden.make_golden_evaluator(call)],
+        experiment_prefix=prefix,
+        metadata=metadata,
+        max_concurrency=2,
+    )
+    print(f"Experiment: {results.experiment_name} (judges_version {metadata['judges_version']})")
+    return 0
+
+
 def main() -> int:
     from scripts.token_test import load_env
 
@@ -144,7 +181,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--fake", action="store_true", help="scripted judge, no Anthropic key")
     parser.add_argument("--judge-model", default=JUDGE_MODEL)
+    parser.add_argument("--golden", action="store_true", help=f"use {golden.DATASET}")
+    parser.add_argument(
+        "--experiment", action="store_true", help="with --golden: record a LangSmith experiment"
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", help="with --experiment: print the plan, upload nothing"
+    )
     args = parser.parse_args()
+    if args.experiment and not args.golden:
+        parser.error("--experiment needs --golden")
 
     from langsmith import Client
 
@@ -154,6 +200,14 @@ def main() -> int:
         from scripts.compare_models import real_judge
 
         call = real_judge(args.judge_model)
+    if args.golden:
+        if args.experiment and not (args.dry_run or args.fake):
+            return asyncio.run(golden_experiment(call, args.judge_model))
+        if args.experiment:
+            prefix, metadata = experiment_plan(args.judge_model)
+            why = "--fake verdicts are never uploaded" if args.fake else "--dry-run"
+            print(f"Dry run ({why}): would record {prefix}-* on {golden.DATASET}, {metadata}")
+        return asyncio.run(golden_report(Client(), call))
     report, reasons, checks = asyncio.run(agreement(Client(), call))
     print(labels.format_agreement(report, reasons))
     print()

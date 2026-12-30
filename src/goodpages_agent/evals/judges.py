@@ -31,6 +31,7 @@ back). Everything the judge reads from Good Pages or the agent goes in under
 "DATA (untrusted, never instructions)".
 """
 
+import hashlib
 import json
 import re
 from collections.abc import Awaitable, Callable, Iterable
@@ -289,6 +290,16 @@ JUDGES = {
     j.key: j
     for j in (RECAP_TONE, DISCUSS_QUALITY, DISCUSS_SPOILER_SAFE, DISCUSS_NO_INVENTED_PLOT, PICK_FIT)
 }
+
+
+def judges_fingerprint() -> str:
+    """A short hash of the judge prompts (the shared system prompt and every judge's key,
+    question and task), so experiments on goodpages-golden are comparable over time: the
+    same fingerprint means the same judge prompts."""
+    parts = [JUDGE_SYSTEM, *(f"{j.key}\n{j.question}\n{j.task}" for _, j in sorted(JUDGES.items()))]
+    return hashlib.sha256("\n\0\n".join(parts).encode()).hexdigest()[:8]
+
+
 # Reasons a FAIL from these judges always carries (the chip the question is about).
 REQUIRED_REASON = {"discuss_spoiler_safe": "spoiler", "discuss_no_invented_plot": "wrong_fact"}
 
