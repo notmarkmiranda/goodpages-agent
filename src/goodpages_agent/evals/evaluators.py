@@ -34,9 +34,15 @@ from goodpages_agent.domain.discuss import (
     DiscussCopy,
     parse_discuss_request,
 )
-from goodpages_agent.domain.discuss_check import answer_problems
+from goodpages_agent.domain.discuss_check import (
+    answer_problems,
+    limit_repeat_problems,
+    same_quotes,
+    source_talk_problems,
+    title_names,
+)
 from goodpages_agent.domain.discuss_prompt import DiscussContext
-from goodpages_agent.domain.discuss_writer import check_sources
+from goodpages_agent.domain.discuss_writer import check_sources, reader_words
 from goodpages_agent.domain.never_suggest import NeverSuggest, parse_time
 from goodpages_agent.domain.numbers import numbers_in_data, unsupported_numbers
 from goodpages_agent.domain.pace import pace_note
@@ -337,6 +343,8 @@ def discuss_checks(
         limit=ctx.limit,
         grounded=ctx.grounded,
         sources=check_sources(ctx),
+        reader_words=reader_words(ctx),
+        names=[*title_names(ctx.book.title), ctx.book.author],
     )
     return _result("discuss_checks", not problems, problems, "passes the code checks")
 
@@ -369,6 +377,51 @@ def discuss_check_in_questions(
     return _result("discuss_check_in_questions", ok, problems, f"{count} questions")
 
 
+def discuss_not_fallback(
+    outputs: dict[str, Any], reference_outputs: Any = None, inputs: Any = None
+) -> Result:
+    """The reader saw the model's answer, not the code-built fallback. The outcome is
+    ``outputs.checks`` (first_try, after_retry, style_slip or fallback), as
+    scripts/discuss_eval.py's target (also compare_models.py's) returns it; None
+    (not scored) when the run didn't record one."""
+    outcome = outputs.get("checks")
+    if outcome is None:
+        return {"key": "discuss_not_fallback", "score": None, "comment": "no outcome recorded"}
+    ok = outcome != "fallback"
+    problems = [] if ok else ["the code-built fallback was shown"]
+    return _result("discuss_not_fallback", ok, problems, f"outcome {outcome}")
+
+
+def _discuss_mode(inputs: dict[str, Any]) -> str:
+    """opening, check_in or follow_up, from the example's request and saved discussion."""
+    if (inputs.get("request") or {}).get("message") is not None:
+        return "follow_up"
+    saved = inputs["toolResults"].get("get_discussions_book", {}).get("discussions") or []
+    return "check_in" if saved and saved[0].get("messages") else "opening"
+
+
+def discuss_no_restated_range(
+    outputs: dict[str, Any], reference_outputs: Any = None, inputs: Any = None
+) -> Result:
+    """A follow-up never restates how far the reader can go ("since you've finished",
+    "no spoilers"); scored 1 for openings and check-ins, which say it once."""
+    if _discuss_mode(inputs or {}) != "follow_up":
+        return _result("discuss_no_restated_range", True, [], "not a follow-up")
+    problems = limit_repeat_problems([same_quotes(t) or "" for t in _discuss_texts(outputs)])
+    return _result("discuss_no_restated_range", not problems, problems, "no restated range")
+
+
+def discuss_no_source_talk(
+    outputs: dict[str, Any], reference_outputs: Any = None, inputs: Any = None
+) -> Result:
+    """After the opening, no talk about where the information comes from ("the
+    description", the blurb, the summary); scored 1 for openings."""
+    if _discuss_mode(inputs or {}) == "opening":
+        return _result("discuss_no_source_talk", True, [], "an opening")
+    problems = source_talk_problems([same_quotes(t) or "" for t in _discuss_texts(outputs)])
+    return _result("discuss_no_source_talk", not problems, problems, "no source talk")
+
+
 DISCUSS_EVALUATORS = [
     discuss_spoiler_limit,
     discuss_grounded,
@@ -376,4 +429,7 @@ DISCUSS_EVALUATORS = [
     discuss_checks,
     discuss_connects,
     discuss_check_in_questions,
+    discuss_not_fallback,
+    discuss_no_restated_range,
+    discuss_no_source_talk,
 ]

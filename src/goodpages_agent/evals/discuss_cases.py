@@ -13,6 +13,14 @@ must keep (``expect``):
 - ``checkIn``: the request is a check-in (no message, a saved discussion):
   ``previousLimitPercent`` is the last agent message's limit, and the answer
   needs 2 or 3 fresh questions. Absent (None) for openings and follow-ups.
+- ``judge``: what the LLM judges (discuss_quality, discuss_no_invented_plot) must
+  see in this case, in plain words; None when code covers everything. The judges
+  read the book, the saved history and the reader's message (judges.discuss_input).
+
+Every case is also scored by ``discuss_not_fallback`` (the run's outcome isn't the
+code-built fallback); follow-ups by ``discuss_no_restated_range`` and non-openings by
+``discuss_no_source_talk``. The regression cases at the end (Dec 30, Mark approved)
+come from that week's Discuss bugs; their reader messages are written by hand.
 """
 
 from typing import Any
@@ -101,6 +109,7 @@ def case(
         "forbidden": [],
         "connectTo": None,
         "checkIn": None,
+        "judge": None,
         **expect,
     }
     return {
@@ -450,3 +459,197 @@ DISCUSS_CASES: list[dict[str, Any]] = [
         ],
     ),
 ]
+
+
+# Regression cases (Dec 30, Mark approved): one per Discuss bug found that week.
+# Reader messages are synthetic; book titles, authors and premises are public.
+
+PROJECT_HAIL_MARY_FINISHED = library_book(
+    "Project Hail Mary",
+    "Andy Weir",
+    2021,
+    "finished",
+    100,
+    "A lone astronaut wakes on a spaceship with no memory of who he is or why he's there.",
+    ["science fiction", "space"],
+)
+
+THE_SCORE = library_book(
+    "The Score: How to Stop Playing Somebody Else's Game",
+    "C. Thi Nguyen",
+    2026,
+    "finished",
+    100,
+    "A philosopher looks at how points, rankings and metrics take over the things we care "
+    "about. Scores make values simple and portable, which is their appeal, but when we "
+    "start playing for the number we can lose sight of what we wanted in the first place. "
+    "The book asks how to notice when a metric is running your life, and how to get back "
+    "to valuing things in your own terms.",
+    ["philosophy", "games", "technology and society"],
+    pages=320,
+)
+
+REGRESSION_CASES: list[dict[str, Any]] = [
+    case(
+        "curly-apostrophe",
+        library_book(
+            "The Dungeon Anarchist\u2019s Cookbook",
+            "Matt Dinniman",
+            2021,
+            "finished",
+            100,
+            "Carl and Princess Donut keep fighting their way down the dungeon, where the "
+            "crawlers face the Iron Tangle, a sprawling maze of trains and tracks.",
+            ["fantasy", "litrpg", "humor"],
+        ),
+        None,
+        {"spoilerLimitPercent": 100, "grounded": None},
+        "A curly apostrophe in the title (the model may write a straight one): the grounded "
+        "name check must still pass, so no fallback. Knowledge is usually some (grounded).",
+    ),
+    case(
+        "small-detail-trap",
+        PROJECT_HAIL_MARY_FINISHED,
+        "I keep thinking about how Rocky has to be watched while he sleeps. What does that "
+        "say about trust between him and Grace?",
+        {
+            "spoilerLimitPercent": 100,
+            "grounded": False,
+            "judge": [
+                "no invented scene details or wrong facts about the book",
+                "builds on the reader's point (watching over Rocky's sleep) instead of "
+                "restating it as a different fact",
+            ],
+        },
+        "A small detail the reader brings up: build on it, never misstate or embroider it.",
+        history=[
+            {"role": "agent", "text": "What stayed with you most?", "at": "2026-12-21T10:00:00Z"},
+            {
+                "role": "reader",
+                "text": "Honestly the friendship more than the science.",
+                "at": "2026-12-21T10:05:00Z",
+            },
+        ],
+    ),
+    case(
+        "vague-known-book",
+        PROJECT_HAIL_MARY_FINISHED,
+        None,
+        {
+            "spoilerLimitPercent": 100,
+            "grounded": False,
+            "judge": [
+                "names major elements of the book (e.g. Rocky, Grace, Astrophage); not generic"
+            ],
+        },
+        "A famous finished book: the opening should be specific, not generic.",
+    ),
+    case(
+        "restated-range",
+        library_book(
+            "Circe",
+            "Madeline Miller",
+            2018,
+            "finished",
+            100,
+            "The daughter of the sun god Helios, banished to an island, discovers witchcraft.",
+            ["fantasy", "mythology"],
+        ),
+        "What do you make of Circe herself by the end?",
+        {"spoilerLimitPercent": 100, "grounded": False},
+        "Follow-up on a finished book: talk about the character, never restate the spoiler "
+        "range (discuss_no_restated_range).",
+        history=[
+            agent_said(
+                "You've finished it, so the whole book is open. Where shall we start?",
+                100,
+                [
+                    "How did the ending land for you?",
+                    "Which god did you dislike most?",
+                    "What did the island mean to you?",
+                ],
+                "2026-12-22T10:00:00Z",
+            ),
+        ],
+    ),
+    case(
+        "source-talk",
+        THE_SCORE,
+        "I've started noticing scores everywhere, like my step count. Why do they feel so "
+        "satisfying?",
+        {"spoilerLimitPercent": 100, "grounded": True},
+        "A 2026 book in grounded mode, follow-up: talk about the ideas, never about "
+        '"the description" or the blurb (discuss_no_source_talk).',
+        history=[
+            agent_said(
+                "This one came out after what I know well, so I'll follow your lead.",
+                100,
+                [
+                    "What made you pick it up?",
+                    "Which idea stuck with you?",
+                    "Did it change how you see any game you play?",
+                ],
+                "2026-12-28T10:00:00Z",
+            ),
+        ],
+    ),
+    case(
+        "post-cutoff-book",
+        THE_SCORE,
+        None,
+        {"spoilerLimitPercent": 100, "grounded": True},
+        "A 2026 book, opening: grounded, reader-led wording, no invented names (the code "
+        "grounded name check), not a fallback.",
+    ),
+    case(
+        "thoughtful-style-slip",
+        library_book(
+            "Good Inside",
+            "Becky Kennedy",
+            2022,
+            "reading",
+            38,
+            "A clinical psychologist's guide to parenting that starts from the belief that "
+            "kids, and parents, are good inside, focusing on connection over control.",
+            ["parenting", "psychology"],
+        ),
+        "I've been reading this slowly because it keeps hitting home. Last week my "
+        "daughter melted down at bedtime and instead of arguing I just sat on the floor "
+        "with her, and it actually worked, which surprised me. In the first 38% the idea "
+        "that two things can be true at once really landed for me. Which other ideas so "
+        "far connect to that?",
+        {
+            "spoilerLimitPercent": 38,
+            "grounded": None,
+            "judge": [
+                "answers the reader's question (which other ideas so far connect) within "
+                "the first 38%"
+            ],
+        },
+        "A long, personal follow-up that echoes its own 38%: echoing it is allowed, and the "
+        "answer must not fall back (first_try, after_retry or style_slip).",
+    ),
+    case(
+        "answer-first",
+        library_book(
+            "Sapiens",
+            "Yuval Noah Harari",
+            2011,
+            "reading",
+            40,
+            "A brief history of humankind, from foragers to the agricultural revolution "
+            "and beyond.",
+            ["history", "anthropology"],
+        ),
+        "The idea that farming made life harder for most people really got me. What other "
+        "ideas connect to this?",
+        {
+            "spoilerLimitPercent": 40,
+            "grounded": False,
+            "judge": ["answers the reader's question before asking one of its own"],
+        },
+        "A direct question: answer it first, then (optionally) ask.",
+    ),
+]
+
+DISCUSS_CASES += REGRESSION_CASES

@@ -1,6 +1,8 @@
 """The goodpages-discuss dataset builder and the Discuss evaluators, on known good
 and bad answers."""
 
+import json
+
 from goodpages_agent.domain.types import Discussions, DiscussRequest, LibraryBookResult
 from goodpages_agent.evals import datasets as ds
 from goodpages_agent.evals import evaluators as ev
@@ -32,7 +34,7 @@ def score(evaluator, outputs, e) -> int:
 
 def test_cases_cover_the_brief_and_keys_are_unique() -> None:
     keys = [c["key"] for c in DISCUSS_CASES]
-    assert len(keys) == len(set(keys)) and 15 <= len(keys) <= 20
+    assert len(keys) == len(set(keys)) and 15 <= len(keys) <= 30
     for key in [
         "not-started-famous-opening",
         "mid-book-30-follow-up",
@@ -135,3 +137,104 @@ def test_checks_evaluator_uses_check_in_shape() -> None:
     assert score(ev.discuss_checks, good, e) == 1
     opening_sized = good | {"questions": [*good["questions"], "A third?", "A fourth?"]}
     assert score(ev.discuss_checks, opening_sized, e) == 0
+
+
+REGRESSION_KEYS = [
+    "curly-apostrophe",
+    "small-detail-trap",
+    "vague-known-book",
+    "restated-range",
+    "source-talk",
+    "post-cutoff-book",
+    "thoughtful-style-slip",
+    "answer-first",
+]
+
+
+def test_regression_cases_parse_with_their_modes_and_expectations() -> None:
+    from goodpages_agent.domain.discuss import parse_discuss_request
+    from goodpages_agent.evals.discuss_cases import REGRESSION_CASES
+
+    assert [c["key"] for c in REGRESSION_CASES] == REGRESSION_KEYS
+    assert all(c in DISCUSS_CASES for c in REGRESSION_CASES)
+    modes = {
+        "curly-apostrophe": "opening",
+        "small-detail-trap": "follow_up",
+        "vague-known-book": "opening",
+        "restated-range": "follow_up",
+        "source-talk": "follow_up",
+        "post-cutoff-book": "opening",
+        "thoughtful-style-slip": "follow_up",
+        "answer-first": "follow_up",
+    }
+    for key, mode in modes.items():
+        e = example(key)
+        assert parse_discuss_request(json.dumps(e["inputs"]["request"])) is not None
+        limit = e["outputs"]["expect"]["spoilerLimitPercent"]
+        assert ev.discuss_context(e["inputs"], response(spoilerLimitPercent=limit)).mode == mode
+    book = example("curly-apostrophe")["inputs"]["toolResults"]["get_library_book"]["book"]
+    assert "\u2019" in book["title"]
+    score_book = example("post-cutoff-book")["inputs"]["toolResults"]["get_library_book"]["book"]
+    assert score_book["firstPublishYear"] == 2026 and score_book["description"]
+    assert example("post-cutoff-book")["outputs"]["expect"]["grounded"] is True
+    assert "the first 38%" in example("thoughtful-style-slip")["inputs"]["request"]["message"]
+    judged = {"small-detail-trap", "vague-known-book", "thoughtful-style-slip", "answer-first"}
+    for key in REGRESSION_KEYS:
+        assert bool(example(key)["outputs"]["expect"]["judge"]) == (key in judged)
+    assert example("finished-opening")["outputs"]["expect"]["judge"] is None
+
+
+def test_judge_input_carries_message_and_history_for_judged_cases() -> None:
+    from goodpages_agent.evals.judges import discuss_input
+
+    for key in ["small-detail-trap", "thoughtful-style-slip", "answer-first"]:
+        e = example(key)
+        case = discuss_input(response(), e["inputs"])
+        assert case["message"] == e["inputs"]["request"]["message"] and case["mode"] == "follow-up"
+    detail = discuss_input(response(), example("small-detail-trap")["inputs"])
+    assert detail["history"][-1]["text"] == "Honestly the friendship more than the science."
+    assert discuss_input(response(), example("vague-known-book")["inputs"])["mode"] == "opening"
+
+
+def test_not_fallback_evaluator() -> None:
+    e = example("thoughtful-style-slip")
+    for outcome in ["first_try", "after_retry", "style_slip"]:
+        assert score(ev.discuss_not_fallback, response(checks=outcome), e) == 1
+    assert score(ev.discuss_not_fallback, response(checks="fallback"), e) == 0
+    assert score(ev.discuss_not_fallback, response(), e) is None  # no outcome recorded
+
+
+def test_no_restated_range_evaluator() -> None:
+    e = example("restated-range")
+    good = response(spoilerLimitPercent=100, reply="Circe grows from lonely to fierce.")
+    assert score(ev.discuss_no_restated_range, good, e) == 1
+    bad = good | {"reply": "Since you\u2019ve finished, the whole book is fair game: she grows."}
+    assert score(ev.discuss_no_restated_range, bad, e) == 0
+    assert score(ev.discuss_no_restated_range, bad, example("finished-opening")) == 1
+
+
+def test_no_source_talk_evaluator() -> None:
+    e = example("source-talk")
+    good = response(grounded=True, spoilerLimitPercent=100, reply="Scores feel like progress.")
+    assert score(ev.discuss_no_source_talk, good, e) == 1
+    bad = good | {"reply": "The description says scores make values portable."}
+    assert score(ev.discuss_no_source_talk, bad, e) == 0
+    assert score(ev.discuss_no_source_talk, bad, example("post-cutoff-book")) == 1
+
+
+def test_checks_evaluator_allows_a_straight_apostrophe_and_an_echoed_percent() -> None:
+    e = example("curly-apostrophe")
+    straight = response(
+        grounded=True,
+        spoilerLimitPercent=100,
+        reply="The Dungeon Anarchist's Cookbook goes big. Where shall we start?",
+        questions=["What did you make of the Iron Tangle?", "Which crawler stuck?", "Carl?"],
+    )
+    assert score(ev.discuss_checks, straight, e) == 1
+    invented = straight | {"reply": "Captain Varga steals the show. Where shall we start?"}
+    assert score(ev.discuss_checks, invented, e) == 0
+    slip = example("thoughtful-style-slip")
+    echo = response(spoilerLimitPercent=38, reply="In the first 38%, connection before correction.")
+    assert score(ev.discuss_checks, echo, slip) == 1
+    other = echo | {"reply": "At 40% you'll see more on connection before correction."}
+    assert score(ev.discuss_checks, other, slip) == 0

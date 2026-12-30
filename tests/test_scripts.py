@@ -78,5 +78,5 @@ def test_discuss_eval_dry_run_with_the_fake_model(capsys) -> None:
     writer = FakeWriter()
     assert asyncio.run(dry_run(local_examples(), FakeAssess(), writer)) == 0
     out = capsys.readouterr().out
-    assert "18 examples, 0 with a failing evaluator" in out
+    assert "26 examples, 0 with a failing evaluator" in out
     assert "checks after_retry" in out and "checks first_try" in out

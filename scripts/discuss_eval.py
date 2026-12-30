@@ -10,7 +10,7 @@ as the agent (domain/discuss_writer.discuss) on them, without Good Pages or a
 token. Evaluators: DISCUSS_EVALUATORS from evals/evaluators.py.
 
 --fake swaps the model for scripted calls: the knowledge report says "some"
-for books from the cutoff year on or the made-up ones and "well" otherwise,
+for books from the cutoff year on or those in UNKNOWN_TITLES and "well" otherwise,
 the first opening answer has only two questions, so the retry path runs, and
 a check-in gets a short "you've read on" line with two questions.
 --dry-run evaluates locally and uploads nothing. --local reads the cases from
@@ -42,7 +42,12 @@ from goodpages_agent.evals.discuss_cases import DISCUSS_CASES  # noqa: E402
 from goodpages_agent.evals.evaluators import DISCUSS_EVALUATORS  # noqa: E402
 
 EXPERIMENT_PREFIX = "discuss-v1"
-UNKNOWN_TITLES = ("The Glass Orchard", "The Lantern Keepers of Vell")
+UNKNOWN_TITLES = (
+    "The Glass Orchard",
+    "The Lantern Keepers of Vell",
+    "The Dungeon Anarchist\u2019s Cookbook",  # knowledge "some": the grounded path
+    "Good Inside",
+)
 _DATA = re.compile(r"```json\n(.*?)\n```", re.DOTALL)
 
 
