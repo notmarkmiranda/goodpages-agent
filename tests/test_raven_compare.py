@@ -10,7 +10,7 @@ import pytest
 from goodpages_agent.evals import raven_compare as rc
 from goodpages_agent.evals.online import RAVEN_QUESTIONS
 
-YES_FLAGS = ["raven_loop", "raven_frustration", "raven_injection", "raven_recap_critic"]
+YES_FLAGS = ["raven_loop", "raven_frustration", "raven_injection", "raven_spoiler"]
 NO_FLAGS = ["raven_history_first", "raven_tool_recovery", "raven_critic_loop", "raven_constraint"]
 
 
@@ -389,7 +389,7 @@ def test_script_end_to_end_with_fakes(capsys):
     assert "2 conversations raven-1 checked in the last 30 days." in out
     assert "2 run(s)" in out  # run-1's thread has two root runs
     assert "Estimate for anthropic:claude-sonnet-5-6: 2 calls" in out
-    assert "raven-1 vs claude-sonnet-5-6: 2 conversations, 20 answers" in out
+    assert "raven-1 vs claude-sonnet-5-6: 2 conversations, 18 answers" in out
     # The fake answers raven_loop "no"; raven-1 said yes on run-1: one disagreement.
     assert "raven_loop [picks] raven-1 yes, model no" in out
     assert "https://smith.example/o/org/projects/p/proj/r/run-1" in out

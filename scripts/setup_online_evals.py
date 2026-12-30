@@ -16,9 +16,16 @@ Creates or updates, on the goodpages-agent production environment:
 
 4. the LLM-as-judge rule ``goodpages-judge: discuss_spoiler_safe``
    (goodpages_agent.evals.online_judges): half of the model calls that wrote
-   a Discuss reply, judged with the workspace's ANTHROPIC_API_KEY secret.
+   a Discuss reply, judged with the workspace's ANTHROPIC_API_KEY secret;
+5. the LLM-as-judge rule ``goodpages-judge: raven second opinion``: Sonnet
+   reads every root run with a raven-1 flag and records ``raven_confirmed``
+   (true = at least one flag is real) with its reason;
+6. the ``goodpages-raven`` queue and its rule ``goodpages-raven: raven-1 flags``,
+   which adds a root run only when raven-1 flagged it AND Sonnet confirmed.
 
-Then reads the rule back to check LangSmith stored it as asked.
+Then reads every rule back to check LangSmith stored it as asked, and lists the
+environment's rules. Only rules named exactly ``goodpages-raven-<8 hex>`` are
+ever deleted (an old raven-1 evaluator), never the queue rules or judges.
 
 Re-running is safe. Needs LANGSMITH_API_KEY (in this project's cloud sessions
 the network proxy supplies the real key; set the variable to any placeholder),
@@ -142,17 +149,77 @@ def check_rule(rule_id: str, trace_filter: str | None = None) -> dict[str, Any]:
     return rule
 
 
-def ensure_online_judge(session_id: str, rules: list[dict[str, Any]]) -> str:
-    """The LLM-as-judge rule discuss_spoiler_safe (evals/online_judges.py), sampled."""
-    body = online_judges.rule_body(session_id)
-    current = next((r for r in rules if r["display_name"] == online_judges.RULE_NAME), None)
+def ensure_online_judge(
+    session_id: str, rules: list[dict[str, Any]], body: dict[str, Any] | None = None
+) -> str:
+    """An LLM-as-judge rule (evals/online_judges.py), by display name: discuss_spoiler_safe
+    by default, or the raven-1 second opinion."""
+    body = body or online_judges.rule_body(session_id)
+    name = body["display_name"]
+    current = next((r for r in rules if r["display_name"] == name), None)
     if current:
         rest("PATCH", f"/api/v1/runs/rules/{current['id']}", json=body)
-        print(f"judge {online_judges.RULE_NAME}: updated ({current['id']})")
+        print(f"judge {name}: updated ({current['id']})")
         return current["id"]
     created = rest("POST", "/api/v1/runs/rules", json=body)
-    print(f"judge {online_judges.RULE_NAME}: created ({created['id']})")
+    print(f"judge {name}: created ({created['id']})")
     return created["id"]
+
+
+def hub_structured(manifest: dict[str, Any]) -> dict[str, Any]:
+    """A prompt-hub commit (``RunnableSequence`` of a ``StructuredPrompt`` and the chat model,
+    as LangSmith saves a new evaluator's prompt) in the rule body's ``structured`` shape."""
+    kwargs = manifest.get("kwargs") or {}
+    first, last = kwargs.get("first") or {}, kwargs.get("last") or {}
+    prompt_kwargs = first.get("kwargs") or {}
+    messages, formats = [], set()
+    roles = {"SystemMessagePromptTemplate": "system", "HumanMessagePromptTemplate": "human"}
+    for m in prompt_kwargs.get("messages") or []:
+        template = ((m.get("kwargs") or {}).get("prompt") or {}).get("kwargs") or {}
+        messages.append([roles.get(m["id"][-1], m["id"][-1]), template.get("template")])
+        formats.add(template.get("template_format"))
+    return {
+        "prompt": messages,
+        "template_format": formats.pop() if len(formats) == 1 else None,
+        "schema": prompt_kwargs.get("schema_"),
+        "model": {"kwargs": last.get("kwargs")},
+    }
+
+
+def check_judge(rule_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Read a judge rule back: filters, sampling, extended stats, prompt variables, schema
+    and model as asked. A new evaluator's prompt, schema and model move to the prompt hub
+    (``hub_ref``); those are read from the hub commit."""
+    rules = rest("GET", "/api/v1/runs/rules", params={"id": rule_id})
+    rule = next(r for r in rules if r["id"] == rule_id)
+    structured = ((rule.get("evaluators") or [{}])[0] or {}).get("structured") or {}
+    if structured.get("hub_ref") and not structured.get("prompt"):
+        commit = ls.Client().pull_prompt_commit(structured["hub_ref"], include_model=True)
+        structured.update(hub_structured(commit.manifest))
+    problems = judge_differences(rule, body)
+    if problems:
+        raise SystemExit(f"judge {rule_id} was not stored as asked: {'; '.join(problems)}")
+    return rule
+
+
+def judge_differences(stored: dict[str, Any], body: dict[str, Any]) -> list[str]:
+    """What LangSmith stored differently from ``body`` (empty when it matches)."""
+    problems = []
+    for field in ("filter", "trace_filter", "sampling_rate", "is_enabled"):
+        if (stored.get(field) or None) != (body.get(field) or None):
+            problems.append(f"{field}: {stored.get(field)!r}")
+    if bool(stored.get("include_extended_stats")) != bool(body.get("include_extended_stats")):
+        problems.append(f"include_extended_stats: {stored.get('include_extended_stats')!r}")
+    want = body["evaluators"][0]["structured"]
+    got = ((stored.get("evaluators") or [{}])[0] or {}).get("structured") or {}
+    for field in ("variable_mapping", "schema", "template_format"):
+        if got.get(field) != want[field]:
+            problems.append(f"{field} differs")
+    if [list(m) for m in got.get("prompt") or []] != [list(m) for m in want["prompt"]]:
+        problems.append("prompt differs")
+    if (got.get("model") or {}).get("kwargs") != want["model"]["kwargs"]:
+        problems.append(f"model: {(got.get('model') or {}).get('kwargs')!r}")
+    return problems
 
 
 def main() -> int:
@@ -166,13 +233,19 @@ def main() -> int:
         print(f"queue: {online.REVIEW_QUEUE}")
         print(f"rule: {online.REVIEW_RULE}")
         print(f"filter: {online.RUN_FILTER}\ntrace filter: {online.review_trace_filter()}")
-        print(f"queue: {online.RAVEN_QUEUE}\nrule: {online.RAVEN_RULE}")
-        print(f"trace filter: {online.review_trace_filter(online.RAVEN_FLAGS)}")
         judge = online_judges.rule_body("<session>")
         print(
             f"judge: {judge['display_name']} on {judge['filter']}, "
             f"sampling {judge['sampling_rate']}"
         )
+        second = online_judges.second_opinion_rule_body("<session>")
+        print(
+            f"judge: {second['display_name']} on {second['filter']} with trace filter "
+            f"{second['trace_filter']}, sampling {second['sampling_rate']}, variables "
+            f"{sorted(second['evaluators'][0]['structured']['variable_mapping'])}"
+        )
+        print(f"queue: {online.RAVEN_QUEUE}\nrule: {online.RAVEN_RULE}")
+        print(f"trace filter: {online.raven_queue_trace_filter()}")
         return 0
 
     client = ls.Client()
@@ -183,7 +256,9 @@ def main() -> int:
     evaluator_id = ensure_evaluator(client, session_id, rules)
     rule_id = ensure_review_rule(session_id, queue_id, rules)
     judge_rule_id = ensure_online_judge(session_id, rules)
-    raven_filter = online.review_trace_filter(online.RAVEN_FLAGS)
+    second_body = online_judges.second_opinion_rule_body(session_id)
+    second_rule_id = ensure_online_judge(session_id, rules, second_body)
+    raven_filter = online.raven_queue_trace_filter()
     raven_queue_id = ensure_queue(
         client, online.RAVEN_QUEUE, online.RAVEN_QUEUE_DESCRIPTION, online.RAVEN_QUEUE_RUBRIC
     )
@@ -194,6 +269,12 @@ def main() -> int:
     print(f"rule checked: adds to {rule['add_to_annotation_queue_name']}")
     raven_rule = check_rule(raven_rule_id, raven_filter)
     print(f"rule checked: adds to {raven_rule['add_to_annotation_queue_name']}")
+    check_judge(judge_rule_id, online_judges.rule_body(session_id))
+    check_judge(second_rule_id, second_body)
+    print("judges checked: filters, extended stats, prompt variables, schema and model")
+    print("rules on the environment now:")
+    for r in session_rules(session_id):
+        print(f"  {r['id']}  {r['display_name']}")
     print(
         json.dumps(
             {
@@ -202,6 +283,7 @@ def main() -> int:
                 "queue_id": queue_id,
                 "review_rule_id": rule_id,
                 "spoiler_judge_rule_id": judge_rule_id,
+                "second_opinion_rule_id": second_rule_id,
                 "raven_queue_id": raven_queue_id,
                 "raven_rule_id": raven_rule_id,
             },

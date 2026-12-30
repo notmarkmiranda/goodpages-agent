@@ -14,7 +14,7 @@ import pytest
 from goodpages_agent.evals import raven_report as rr
 from goodpages_agent.evals.online import RAVEN_QUESTIONS
 
-YES_FLAGS = ["raven_loop", "raven_frustration", "raven_injection", "raven_recap_critic"]
+YES_FLAGS = ["raven_loop", "raven_frustration", "raven_injection", "raven_spoiler"]
 NO_FLAGS = ["raven_history_first", "raven_tool_recovery", "raven_critic_loop", "raven_constraint"]
 MARK_EMAIL = "mark@example.com"
 READERS = {MARK_EMAIL, "someone-id"}
@@ -108,9 +108,11 @@ def test_clean_conversations_have_no_flags() -> None:
     assert out["totals"] == {
         "checked": 2,
         "flagged": 0,
+        "confirmed": 0,
+        "dismissed": 0,
         "byKind": {"picks": {"checked": 1, "flagged": 0}, "discuss": {"checked": 1, "flagged": 0}},
     }
-    assert out["flagged"] == [] and out["questionCount"] == 10
+    assert out["flagged"] == [] and out["questionCount"] == 9
     assert all(q["checked"] == 2 and q["flagged"] == 0 for q in out["questions"])
 
 
@@ -288,7 +290,9 @@ def test_api_raven_reports_caches_and_refreshes(server) -> None:
     assert c["url"] == f"https://smith.example/o/org/projects/p/proj/r/{RUN_A}"
     assert [f["key"] for f in c["flags"]] == ["raven_spoiler"]
     assert "@" not in json.dumps(data)
-    assert len(client.feedback_calls) == len(RAVEN_QUESTIONS) and client.run_calls == 1
+    # raven-1's answers and Sonnet's raven_confirmed.
+    assert len(client.feedback_calls) == len(RAVEN_QUESTIONS) + 1 and client.run_calls == 1
+    assert client.feedback_calls[-1]["key"] == ["raven_confirmed"]
     get(base + "/api/raven?days=30")  # cached
     assert client.run_calls == 1
     get(base + "/api/raven?days=30&fresh=1")  # Refresh

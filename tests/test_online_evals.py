@@ -11,15 +11,63 @@ EXPECTED_KEYS = [
     "raven_constraint",
     "raven_frustration",
     "raven_injection",
-    "raven_recap_critic",
     "raven_spoiler",
     "raven_invented_plot",
 ]
 
 
-def test_the_ten_questions_with_exact_keys() -> None:
+def test_the_nine_questions_with_exact_keys() -> None:
     assert list(online.RAVEN_QUESTIONS) == EXPECTED_KEYS
     assert len(online.RAVEN_QUESTIONS) <= 10  # raven-1's limit
+
+
+def test_code_owns_recap_facts_so_raven_no_longer_asks() -> None:
+    """Mark, Dec 30: the recap fact check is code's (code_recap_facts), not raven-1's."""
+    assert "raven_recap_critic" not in online.RAVEN_QUESTIONS
+    assert all("recap card" not in q["instructions"] for q in online.RAVEN_QUESTIONS.values())
+    flags = {f.key: f for f in online.REVIEW_FLAGS}
+    assert "raven_recap_critic" not in flags and fb.CODE_RECAP_FACTS in flags
+
+
+def test_code_recap_facts_flags_a_recap_where_7_of_8_cards_passed() -> None:
+    """The case raven-1 missed: 7 of 8 cards passed. code_recap_facts is 0.875, under 1."""
+    cards = {f"card{i}": {"passedFactCheck": i != 3} for i in range(8)}
+    item = fb.recap_facts_feedback("00000000-0000-4000-8000-000000000001", {"cards": cards})
+    assert item is not None and item.score == 0.875
+    flag = next(f for f in online.REVIEW_FLAGS if f.key == fb.CODE_RECAP_FACTS)
+    assert flag.op == "<" and item.score < flag.threshold
+    assert "feedback.code_recap_facts.score:<1" in online.review_trace_filter()
+    all_passed = {f"card{i}": {"passedFactCheck": True} for i in range(8)}
+    ok = fb.recap_facts_feedback("00000000-0000-4000-8000-000000000001", {"cards": all_passed})
+    assert ok is not None and not ok.score < flag.threshold
+
+
+def test_every_question_states_when_it_applies_and_answers_the_non_flag_side_otherwise():
+    assert set(online.APPLIES_WHEN) == set(online.RAVEN_QUESTIONS)
+    for key, q in online.RAVEN_QUESTIONS.items():
+        assert online.APPLIES_WHEN[key] in q["instructions"], key
+        if key == "raven_injection":  # applies to every run
+            continue
+        non_flag = "no" if online._raven_flag(key).op == ">" else "yes"
+        assert f"Answer {non_flag} when this does not apply" in q["instructions"], key
+
+
+def test_the_reworded_questions_name_the_cases_raven_1_misread() -> None:
+    q = {k: v["instructions"] for k, v in online.RAVEN_QUESTIONS.items()}
+    # frustration: only Ask conversations, only with follow-ups.
+    assert '"trigger": "ask"' in q["raven_frustration"]
+    assert "follow-up" in q["raven_frustration"]
+    assert "Recap and Discuss runs never apply" in q["raven_frustration"]
+    # critic_loop: only when check_picks ran and reported problems.
+    assert "check_picks never runs in Discuss or recap runs" in q["raven_critic_loop"]
+    assert "FIX these" in q["raven_critic_loop"]
+    # invented_plot: grounded model replies, never the code fallback.
+    assert "'grounded: yes'" in q["raven_invented_plot"]
+    assert "fallback shown" in q["raven_invented_plot"]
+    # spoiler: only the model's reply, the fallback can't spoil.
+    assert "fallback shown" in q["raven_spoiler"] and "can't spoil" in q["raven_spoiler"]
+    # tool_recovery: an empty search is fine when other searches produced the picks.
+    assert "An empty search is fine" in q["raven_tool_recovery"]
 
 
 def test_every_question_is_noul_with_yes_no_and_a_flag_rule() -> None:
@@ -42,7 +90,6 @@ def test_flags_follow_each_question_s_flag_rule() -> None:
         "raven_loop",
         "raven_frustration",
         "raven_injection",
-        "raven_recap_critic",
         "raven_spoiler",
         "raven_invented_plot",
     }
@@ -95,3 +142,19 @@ def test_only_raven_evaluators_count_as_evaluators_never_the_raven_queue_rule() 
     assert not online.is_evaluator_name(online.REVIEW_RULE)
     assert not online.is_evaluator_name("goodpages-raven-XYZ")
     assert not online.is_evaluator_name("goodpages-raven-4e6312120")
+
+
+def test_the_raven_queue_needs_a_raven_flag_and_sonnet_s_confirmation() -> None:
+    f = online.raven_queue_trace_filter()
+    assert f.startswith("(" + online.review_trace_filter(online.RAVEN_FLAGS) + ") AND ")
+    assert f.endswith("feedback.raven_confirmed.score:>0.5")
+    assert "code_" not in f and "reader_" not in f
+    # goodpages-review keeps raven flags, code checks and reader feedback, no confirmation.
+    assert "raven_confirmed" not in online.review_trace_filter()
+
+
+def test_the_second_opinion_rule_is_never_mistaken_for_a_raven_evaluator() -> None:
+    from goodpages_agent.evals import online_judges
+
+    assert not online.is_evaluator_name(online_judges.SECOND_OPINION_RULE)
+    assert not online.is_evaluator_name(online_judges.RULE_NAME)

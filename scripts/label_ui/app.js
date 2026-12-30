@@ -421,8 +421,9 @@ function renderRaven(data) {
   const t = data.totals || {};
   const days = Number(data.days) || 30;
   $("raven-headline").textContent = "raven-1 checked " + (Number(t.checked) || 0) + " conversation" + (t.checked === 1 ? "" : "s") +
-    " in the last " + days + " days: " + (Number(t.flagged) || 0) + " flagged";
-  $("raven-count").textContent = String(Number(data.questionCount) || 10);
+    " in the last " + days + " days: " + (Number(t.flagged) || 0) + " flagged" +
+    (Number(t.confirmed) || Number(t.dismissed) ? " (Sonnet confirmed " + (Number(t.confirmed) || 0) + ", dismissed " + (Number(t.dismissed) || 0) + ")" : "");
+  $("raven-count").textContent = String(Number(data.questionCount) || 9);
   const kinds = Object.entries(t.byKind || {}).map(([k, v]) =>
     (KIND_WORDS[k] || k) + " " + (Number(v.checked) || 0) + " checked, " + (Number(v.flagged) || 0) + " flagged");
   $("raven-status").textContent = (kinds.length ? kinds.join(" · ") + " · " : "") + (data.readAt ? "read " + when(data.readAt) : "");
@@ -438,7 +439,7 @@ function renderRaven(data) {
   box.replaceChildren();
   const flagged = data.flagged || [];
   if (!flagged.length) {
-    const n = Number(data.questionCount) || 10;
+    const n = Number(data.questionCount) || 9;
     box.append(el("p", { class: "all-clear" }, "No flags — every conversation passed all " + n + " questions."));
     return;
   }
@@ -452,7 +453,10 @@ function renderRaven(data) {
     const hits = el("ul", {}, ...(c.flags || []).map((f) => el("li", {},
       el("strong", {}, text(f.question)), " ", tag(text(f.answer) + " (" + text(f.score) + ")", "no"),
       f.note ? el("div", { class: "muted" }, text(f.note)) : null)));
-    box.append(el("div", { class: "flagged" }, head, hits,
+    const op = c.secondOpinion;
+    const sonnet = op ? el("div", { class: "muted" },
+      el("strong", {}, "Sonnet: " + (op.confirmed ? "confirmed" : "dismissed")), op.comment ? " — " + text(op.comment) : "") : null;
+    box.append(el("div", { class: "flagged" }, head, hits, sonnet,
       c.excerpt ? el("div", { class: "quote" }, text(c.excerpt)) : null));
   }
 }

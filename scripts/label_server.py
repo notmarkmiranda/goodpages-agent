@@ -56,7 +56,7 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
 from goodpages_agent.evals import label_page as lp  # noqa: E402
 from goodpages_agent.evals import labels, raven_report, series  # noqa: E402
-from goodpages_agent.evals.online import RAVEN_QUESTIONS  # noqa: E402
+from goodpages_agent.evals.online import RAVEN_CONFIRMED, RAVEN_QUESTIONS  # noqa: E402
 
 UI = Path(__file__).resolve().parent / "label_ui"
 STATIC = {
@@ -268,7 +268,8 @@ class Store:
     def _raven_feedback(self, since: datetime) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
         project = self.project_id()
-        for key in RAVEN_QUESTIONS:  # list_feedback pages through everything itself
+        # raven-1's answers and Sonnet's second opinion on them (evals/online_judges.py).
+        for key in [*RAVEN_QUESTIONS, RAVEN_CONFIRMED]:  # list_feedback pages through itself
             for f in self.client.list_feedback(
                 feedback_key=[key], session=[project], min_created_at=since.isoformat()
             ):
