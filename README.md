@@ -187,6 +187,17 @@ One LangSmith experiment per model (`compare-<dataset>-<MMDD-HHMM>-<model>`, met
 
 Each run needs `ANTHROPIC_API_KEY` in `.env` (the judges too); `--fake` swaps every model and judge for scripted ones, `--dry-run` uploads nothing, `--local` uses the hand-written cases (or a contract-example snapshot for picks).
 
+### raven-1 vs Sonnet
+
+```bash
+uv run python scripts/raven_vs_judge.py                 # last 30 days; prints the cost, asks first
+uv run python scripts/raven_vs_judge.py --days 7 --limit 10 --yes
+uv run python scripts/raven_vs_judge.py --dry-run        # transcript sizes and the estimate only
+uv run python scripts/raven_vs_judge.py --fake --limit 5 # scripted model, no Anthropic key
+```
+
+How often a general model agrees with raven-1 (Mark, Dec 30, for the deck). The script reads raven-1's `raven_*` answers in `goodpages-agent-production` from the window (`--days`, default 30; newest answer per run and question, as the raven-1 tab), rebuilds each conversation's thread (every root run with its `thread_id`, in order) as a compact transcript (`evals/raven_compare.py`: the reader's messages, tool calls with short arguments, tool results trimmed to 400 characters, the agent's messages and the final picks or recap count; reader and tool text between `<<<DATA` and `DATA>>>` as untrusted data; emails replaced by `[email]`; at most 12k characters, a longer thread loses its middle and says so) and asks `--model` (default `anthropic:claude-sonnet-5-6`, set up like `compare_models`: no temperature or thinking arguments, `json_schema` output, `max_tokens` 4000) raven-1's ten questions with raven-1's own instructions, in one structured call per conversation (yes/no and a short reason per question). Before calling it prints each transcript's size and an estimate (about $1.50 for the ~51 conversations of the last 30 days at Sonnet 5.6's $2/$10 per million tokens) and asks, unless `--yes`. Then per question: % same yes/no (raven-1's score above 0.5 is yes), Cohen's kappa (`labels.cohen_kappa`; "-" when both always say the same), how often both, only raven-1 or only the model flagged (raven-1's own flag side, `online._raven_flag`), the most disagreed questions and every disagreement with the model's reason and the trace link. No transcripts or reader identities are printed, and nothing in LangSmith changes. Needs `LANGSMITH_API_KEY`, and `ANTHROPIC_API_KEY` without `--fake`.
+
 ### Hand labels and judge agreement
 
 ```bash
