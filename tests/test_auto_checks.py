@@ -82,6 +82,7 @@ def test_a_clean_follow_up_passes_every_row() -> None:
         "words",
         "questions",
         "restated_range",
+        "source_talk",
         "attribution",
         "quotes",
         "other_readers",

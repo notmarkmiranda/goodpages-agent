@@ -54,6 +54,7 @@ from goodpages_agent.domain.discuss_check import (
     quote_problems,
     sentence_count,
     shape_problems,
+    source_talk_problems,
     spoiler_word_problems,
     title_names,
     voice_problems,
@@ -218,6 +219,10 @@ def discuss_checks(
     if mode == "follow_up":
         rules.append(
             rule_row("restated_range", "Restated spoiler range", limit_repeat_problems(texts))
+        )
+    if mode != "opening":
+        rules.append(
+            rule_row("source_talk", 'Talks about "the description"', source_talk_problems(texts))
         )
     rules.append(
         rule_row(

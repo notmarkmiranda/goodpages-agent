@@ -302,3 +302,15 @@ def test_a_follow_up_never_restates_the_spoiler_range() -> None:
         questions=["Rocky?", "Grace?", "Astrophage?"],
     )
     assert not any("restates" in p for p in answer_problems(opening, mode="opening", **kw))
+
+
+def test_after_the_opening_it_never_talks_about_the_description() -> None:
+    """Found live (Dec 30): every follow-up in a grounded chat said "the description..."."""
+    from goodpages_agent.domain.discuss_check import source_talk_problems
+
+    assert source_talk_problems(["The description points at bureaucracies and rankings."])
+    assert source_talk_problems(["From the book's description, metrics capture the easy."])
+    assert not source_talk_problems(["Metrics capture what's easy to measure. Where for you?"])
+    talky = DiscussCopy(reply="The description warns about outsourcing your goals. You?")
+    kw = dict(limit=100, grounded=True, sources=["warns outsourcing goals"])
+    assert any("comes from" in p for p in answer_problems(talky, mode="follow_up", **kw))

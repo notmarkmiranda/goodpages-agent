@@ -406,6 +406,31 @@ def limit_repeat_problems(texts: Iterable[str]) -> list[str]:
     ]
 
 
+# Found live (Dec 30, a grounded chat about The Score): every follow-up said "the
+# description points at...", "from the book's description...". After the opening, talk
+# about the book's ideas, never about where they come from.
+SOURCE_TALK = (
+    "the description",
+    "book's description",
+    "the blurb",
+    "the book's details",
+    "the summary",
+    "the synopsis",
+    "the web results",
+    "search results",
+)
+
+
+def source_talk_problems(texts: Iterable[str]) -> list[str]:
+    found = [p for p in SOURCE_TALK if any(p in t.lower() for t in texts)]
+    if not found:
+        return []
+    return [
+        f'talks about where the information comes from ("{found[0]}"); talk about the '
+        "book's ideas directly (the opening already said you don't know it well)"
+    ]
+
+
 def answer_problems(
     copy: DiscussCopy,
     *,
@@ -434,6 +459,8 @@ def answer_problems(
     problems += voice_problems(texts)
     if mode == "follow_up":
         problems += limit_repeat_problems([same_quotes(t) or "" for t in texts])
+    if mode != "opening":
+        problems += source_talk_problems([same_quotes(t) or "" for t in texts])
     if limit <= 0:
         problems += spoiler_word_problems(texts)
     if grounded:

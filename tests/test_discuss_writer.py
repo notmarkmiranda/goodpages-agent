@@ -331,3 +331,12 @@ def test_a_known_book_is_asked_for_specifics() -> None:
     prompt = writer.prompts[0][1]
     assert "Be specific about its major, well-known elements" in prompt
     assert "never state small details" in prompt
+
+
+def test_the_prompt_says_answer_first_and_never_invent() -> None:
+    """Mark (Dec 30): answer the reader's question first; say "I don't know" instead of
+    fabricating ideas."""
+    from goodpages_agent.domain.discuss_prompt import SYSTEM_PROMPT
+
+    assert "answer it first" in SYSTEM_PROMPT
+    assert "Never invent" in SYSTEM_PROMPT and "I don't know" in SYSTEM_PROMPT
